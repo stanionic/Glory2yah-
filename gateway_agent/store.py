@@ -49,7 +49,8 @@ class Store:
 
     # ---- metadata
     def get(self, key, default=None):
-        row = self.db.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
+        with self._lock:
+            row = self.db.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
         return json.loads(row[0]) if row else default
 
     def set(self, key, value):
@@ -69,15 +70,17 @@ class Store:
         return eid
 
     def pending(self, limit=100):
-        rows = self.db.execute(
-            'SELECT seq,event_id,type,payload,created_at FROM events '
-            'WHERE status=? ORDER BY seq LIMIT ?', (PENDING, limit)).fetchall()
+        with self._lock:
+            rows = self.db.execute(
+                'SELECT seq,event_id,type,payload,created_at FROM events '
+                'WHERE status=? ORDER BY seq LIMIT ?', (PENDING, limit)).fetchall()
         return [{'seq': r[0], 'event_id': r[1], 'type': r[2],
                  'payload': json.loads(r[3]), 'created_at': r[4]} for r in rows]
 
     def count(self, status=PENDING):
-        return self.db.execute('SELECT COUNT(*) FROM events WHERE status=?',
-                               (status,)).fetchone()[0]
+        with self._lock:
+            return self.db.execute('SELECT COUNT(*) FROM events WHERE status=?',
+                                   (status,)).fetchone()[0]
 
     def mark(self, event_ids, status, error=None):
         if not event_ids:

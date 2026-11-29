@@ -118,6 +118,17 @@ services:
       # of creating accounts in a second database that appears to lose them.
       - key: DB_ENFORCE_POSTGRES_PRODUCTION
         value: "1"
+      # ================================================================
+      # WI-FI ZONE TICKET / LICENSE SIGNING (Ed25519).
+      #   UWZ_LICENSE_SIGNING_KEY = base64 of the 32-byte private seed.
+      #   Without it, production cannot sign customer tickets (purchases
+      #   return 503) nor offline licenses. `sync: false` => paste the same
+      #   value in Dashboard → Environment. Generate ONCE and never rotate
+      #   casually: changing it invalidates tickets already handed out.
+      #     python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"
+      # ================================================================
+      - key: UWZ_LICENSE_SIGNING_KEY
+        sync: false
       # REDIS (production cache + rate-limit backend). Injected from the managed
       # Key Value instance below via Render's private network. The app pings it on
       # boot; with a real URL present it enables Redis caching + flask-limiter
@@ -149,6 +160,36 @@ services:
       name: glory2yahpub-disk
       mountPath: /opt/render/project/src/instance
       sizeGB: 1
+
+  # ================================================================
+  # SCHEDULED JOBS (Wi-Fi Zone), hourly at :17.
+  #   Refunds purchases that were paid but never redeemed (ticket expiry +
+  #   grace), warns sellers whose trial is ending, and prunes time-bounded
+  #   bookkeeping (nonces, processed events, sync logs, spent tokens).
+  #   Every job is idempotent, so a late or duplicated run is harmless.
+  # ================================================================
+  - type: cron
+    name: glory2yahpub-wifi-jobs
+    runtime: python
+    schedule: "17 * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m app.wifi.jobs
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: glory2yahpub-db
+          property: connectionString
+      - key: DB_ENFORCE_POSTGRES_PRODUCTION
+        value: "1"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: glory2yahpub-redis
+          property: connectionString
 
   # ================================================================
   # REDIS / Key Value instance (cache + rate-limit backend for the web

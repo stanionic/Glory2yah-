@@ -29,7 +29,7 @@ from app.wifi import signing
 from app.wifi import subscription_service as ss
 from app.wifi.models import (
     GATEWAY_ENROLLED, PURCHASE_CONFLICT, PURCHASE_HELD, PURCHASE_REFUNDED, PURCHASE_SETTLED,
-    WifiGateway, WifiPackage, WifiPurchase, WifiUsageRecord, WifiVendor,
+    WifiGateway, WifiPackage, WifiPurchase, WifiUsageRecord, WifiVendor, WifiVoucher,
 )
 from app.wifi.policy import get_policy
 from app.wifi.vendor_service import audit, utcnow
@@ -75,7 +75,9 @@ def _b64u(b):
 
 def make_ticket(gw, pkg, device_tag, tid, now, exp):
     payload = {'v': 1, 'tid': tid, 'gw': gw.gateway_uid, 'dt': device_tag,
-               'iat': int(now.timestamp()), 'exp': int(exp.timestamp()),
+               # utcnow() is naive UTC: .timestamp() would read it as LOCAL time and
+               # shift the expiry by the server's UTC offset. Convert explicitly.
+               'iat': _epoch(now), 'exp': _epoch(exp),
                'pk': {'n': pkg.name[:40], 'dur': pkg.duration_minutes, 'mb': pkg.data_mb,
                       'dn': pkg.down_kbps, 'up': pkg.up_kbps, 'md': pkg.max_devices}}
     body = _b64u(json.dumps(payload, separators=(',', ':'), sort_keys=True).encode())
@@ -83,7 +85,9 @@ def make_ticket(gw, pkg, device_tag, tid, now, exp):
 
 
 def _epoch(dt):
-    return int(dt.replace(tzinfo=__import__('datetime').timezone.utc).timestamp())
+    if dt.tzinfo is None:                 # naive = UTC throughout this module
+        dt = dt.replace(tzinfo=__import__('datetime').timezone.utc)
+    return int(dt.timestamp())
 
 
 def purchase_dict(p, with_ticket=False):
@@ -112,6 +116,13 @@ def purchase_package(buyer, gateway_uid, package_id, device_tag, idempotency_key
         if (existing.gateway_id, existing.package_id, existing.device_tag) != (
                 gw.id, package_id, device_tag):
             raise PurchaseError('Idempotency key already used for a different purchase', 409)
+        # Do not hand back a ticket that can no longer work: the caller would
+        # show it as if it were a fresh, valid purchase.
+        if existing.status != PURCHASE_HELD:
+            raise PurchaseError(
+                f'This purchase is already {existing.status.lower()}; start a new purchase', 409)
+        if existing.ticket_expires_at <= utcnow():
+            raise PurchaseError('This purchase ticket has expired; start a new purchase', 409)
         return existing, True
 
     if not ss.access_state(vendor)['can_sell']:
@@ -130,6 +141,12 @@ def purchase_package(buyer, gateway_uid, package_id, device_tag, idempotency_key
     tid = 'tk_' + secrets.token_hex(8)
     ref = str(uuid.uuid4())
     price = pkg.price_gkach
+    # Build the ticket BEFORE touching the wallet: a missing signing key must
+    # fail with a clear 503 instead of an unhandled 500 after a staged debit.
+    try:
+        ticket = make_ticket(gw, pkg, device_tag, tid, now, exp)
+    except signing.SigningKeyMissing:
+        raise PurchaseError('Ticket signing is not configured on this server', 503)
     try:
         GkachService.deduct_balance(
             buyer.whatsapp, price, f'Wi-Fi {vendor.vendor_uid} {pkg.name} ref={ref}',
@@ -145,7 +162,7 @@ def purchase_package(buyer, gateway_uid, package_id, device_tag, idempotency_key
                      buyer_user_id=buyer.id, idempotency_key=idempotency_key,
                      amount_gkach=price, package_name=pkg.name,
                      duration_minutes=pkg.duration_minutes, status=PURCHASE_HELD,
-                     ticket_id=tid, ticket=make_ticket(gw, pkg, device_tag, tid, now, exp),
+                     ticket_id=tid, ticket=ticket,
                      device_tag=device_tag, ticket_expires_at=exp,
                      ledger_transaction_id=ledger.transaction_id)
     db.session.add(p)
@@ -230,15 +247,29 @@ _SOURCES = ('voucher', 'free', 'purchase')
 _MAX_BYTES = 10 ** 13
 
 
+def _usage_ref_ok(gw, src, ref):
+    """A seller's gateway may only report usage for ITS OWN entitlements."""
+    if src == 'voucher':
+        return WifiVoucher.query.filter_by(vendor_id=gw.vendor_id, gateway_id=gw.id,
+                                           voucher_uid=ref).first() is not None
+    if src == 'purchase':
+        return WifiPurchase.query.filter_by(vendor_id=gw.vendor_id, gateway_id=gw.id,
+                                            ticket_id=ref).first() is not None
+    return ref.startswith('free:') and ref[5:].isdigit()
+
+
 def apply_usage(gw, event_id, payload):
     src, ref = payload.get('source'), payload.get('ref')
     down, up = payload.get('bytes_down'), payload.get('bytes_up')
     ok = (src in _SOURCES and isinstance(ref, str) and 1 <= len(ref) <= 40
           and all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_BYTES
                   for v in (down, up)))
-    if not ok:
-        audit('usage.rejected', gw.vendor_id, None, f'bad usage payload gw={gw.gateway_uid}')
+    if not ok or not _usage_ref_ok(gw, src, ref):
+        audit('usage.rejected', gw.vendor_id, None,
+              f'bad or unknown usage ref gw={gw.gateway_uid}')
         return 'REJECTED'
+    if WifiUsageRecord.query.filter_by(gateway_id=gw.id, event_id=event_id).first():
+        return 'DUPLICATE'
     try:
         end = datetime.fromisoformat(str(payload.get('period_end')).replace('Z', '+00:00')).replace(tzinfo=None)
     except ValueError:

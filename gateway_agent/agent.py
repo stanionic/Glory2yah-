@@ -28,7 +28,9 @@ class GatewayAgent:
         self.engine = VoucherEngine(self.store, self.clock.now)
         self.license = LicenseManager(self.store, self.clock)
         self.engine.license = self.license
-        self.portal_url = portal_url          # LAN URL of this gateway's portal, shown to the cloud
+        # LAN URL of this gateway's portal, shown to the cloud. Without it the
+        # cloud refuses every paid purchase ("portal not registered yet").
+        self.portal_url = (portal_url or '').rstrip('/') or None
         self.store.set('cloud_base_url', self.client.base_url)
 
     @property
@@ -55,11 +57,13 @@ class GatewayAgent:
             if not ok:
                 self.store.set('last_error', f'license rejected: {why}')
         epoch = hb.get('server_epoch')
+        # Detect a wall-clock rollback BEFORE the re-anchor resets the baseline,
+        # otherwise a clock change just before a sync would never be reported.
+        self._report_clock_anomalies()
         # refuse a stale/replayed response: it cannot be earlier than a signed issue time
         if isinstance(epoch, int) and epoch >= self.clock.floor - 600:
             self.clock.sync_with_cloud(epoch)
         self.store.set('last_cloud_ok_epoch', int(self.clock.now()))
-        self._report_clock_anomalies()
 
     def _report_clock_anomalies(self):
         for a in self.clock.observe():
@@ -104,6 +108,18 @@ class GatewayAgent:
                 except Exception as e:          # keep going: one bad device must not block others
                     self.store.set('last_error', f'deauthorize failed: {type(e).__name__}')
         return devices
+
+    def restore_access(self, access):
+        """Re-authorize customers who already paid after a reboot (the router's
+        access list is in RAM; the entitlements are durable)."""
+        restored = 0
+        for mac, grant in self.engine.active_devices():
+            try:
+                access.authorize(mac, '', grant)
+                restored += 1
+            except Exception as e:
+                self.store.set('last_error', f'restore failed: {type(e).__name__}')
+        return restored
 
     def record_event(self, type_, payload):
         """Local operation producing a sync event. Works with no network at all."""

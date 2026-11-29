@@ -16,6 +16,22 @@ DEFAULTS = {
     'purchase_refund_grace_hours': 72,   # unredeemed purchases are refunded after expiry + grace
 }
 
+# (min, max) per policy key. An admin typo must not be able to disable selling
+# (0-minute tickets, 0 gateways) or grant a 10-year trial.
+BOUNDS = {
+    'trial_days': (0, 365),
+    'subscription_price_gkach': (0, 1_000_000),
+    'subscription_period_days': (1, 365),
+    'offline_grace_days': (0, 30),      # the router license refuses more than 30
+    'vendor_approval_required': (0, 1),
+    'renewal_window_days': (0, 90),
+    'trial_warning_hours': (0, 720),
+    'max_gateways_per_vendor': (1, 50),
+    'enrollment_token_minutes': (1, 1440),
+    'ticket_valid_minutes': (1, 1440),
+    'purchase_refund_grace_hours': (0, 720),
+}
+
 
 def get_policy(key):
     default = DEFAULTS[key]
@@ -31,9 +47,13 @@ def get_policy(key):
 def set_policy(key, value):
     if key not in DEFAULTS:
         raise KeyError(key)
-    value = int(value)
-    if value < 0:
-        raise ValueError('policy values cannot be negative')
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'{key} must be an integer')
+    lo, hi = BOUNDS[key]
+    if not (lo <= value <= hi):
+        raise ValueError(f'{key} must be between {lo} and {hi}')
     row = WifiSetting.query.filter_by(key=key).first()
     if row is None:
         row = WifiSetting(key=key, value=str(value))

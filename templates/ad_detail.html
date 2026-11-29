@@ -593,12 +593,34 @@
             <div class="share-section">
                 <h3><i class="fas fa-share-alt"></i> Pataje & Jwenn Rekonpans</h3>
                 <p style="font-size: 14px; color: #666; margin-bottom: 10px;">
-                    Pataje lyen sa a. Chak 100 klik → 10 Gkach.
+                    Lyen sa a mare ak kont ou. Ou jwenn
+                    <strong>+{{ ad_click_reward | default(0) }} Gkach</strong> pa chak klik inik,
+                    <strong>+{{ ad_share_reward | default(0) }} Gkach</strong> pa chak pataj, epi
+                    <strong>+{{ ad_purchase_reward | default(0) }} Gkach + {{ ad_purchase_pct | default(0) }}%</strong>
+                    lè yon moun achte AD la.
                 </p>
+                {% if referral_owner %}
+                <p style="font-size: 13px; color: #128c7e; margin-bottom: 10px;">
+                    <i class="fas fa-user-check"></i>
+                    Ou rive sou lyen <strong>{{ referral_owner.pseudo or referral_owner.name or 'yon moun' }}</strong> pataje.
+                </p>
+                {% endif %}
                 <div class="share-link-box">
-                    <input type="text" id="referralLink" value="{{ request.base_url }}" readonly>
-                    <button onclick="copyReferralLink()"><i class="fas fa-copy"></i> Kopye</button>
+                    <input type="text" id="referralLink" value="{{ ad_share_url or request.base_url }}" readonly>
+                    <button type="button" onclick="shareAd('copy')"><i class="fas fa-copy"></i> Kopye</button>
                 </div>
+                <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                    <button type="button" onclick="shareAd('whatsapp')"
+                            style="padding:10px 16px; background:#25D366; color:#fff; border:none; border-radius:4px; cursor:pointer;">
+                        <i class="fab fa-whatsapp"></i> WhatsApp
+                    </button>
+                    <button type="button" onclick="shareAd('facebook')"
+                            style="padding:10px 16px; background:#1877F2; color:#fff; border:none; border-radius:4px; cursor:pointer;">
+                        <i class="fab fa-facebook"></i> Facebook
+                    </button>
+                </div>
+                <div id="shareRewardMsg"
+                     style="display:none; margin-top:10px; padding:10px 12px; border-radius:6px; background:#e8f7ee; color:#12663a; font-size:14px;"></div>
             </div>
             {% endif %}
         </div>
@@ -624,11 +646,68 @@ function addToCart(adId) {
     {% endif %}
 }
 
-function copyReferralLink() {
+const AD_ID = {{ ad.ad_id | tojson }};
+const AD_SOURCE_REF = {{ (source_ref or '') | tojson }};
+
+function shareLinkValue() {
     const input = document.getElementById('referralLink');
-    input.select();
-    document.execCommand('copy');
-    alert('Lyen kopye! Pataje l pou jwenn rekonpans.');
+    return input ? input.value : window.location.href;
+}
+
+function showShareMsg(message) {
+    const box = document.getElementById('shareRewardMsg');
+    if (!box) return;
+    box.textContent = message || '';
+    box.style.display = message ? 'block' : 'none';
+}
+
+async function shareAd(platform) {
+    let url = shareLinkValue();
+    let msg = '';
+    try {
+        const token = document.querySelector('meta[name="csrf-token"]');
+        const response = await fetch('/s/a/' + encodeURIComponent(AD_ID) + '/share', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': token ? token.getAttribute('content') : ''
+            },
+            body: JSON.stringify({ platform: platform, source_ref: AD_SOURCE_REF })
+        });
+        const data = await response.json();
+        if (data && data.share_url) {
+            url = data.share_url;
+            const input = document.getElementById('referralLink');
+            if (input) input.value = url;
+        }
+        if (data && data.own_rewarded && data.amount) {
+            msg = '✅ +' + data.amount + ' Gkach pou pataj sa a!';
+        } else if (data && data.reshare_rewarded && data.amount) {
+            msg = '✅ Pataj la rekonpanse.';
+        }
+    } catch (e) {
+        // Sharing must still work if the reward call fails.
+    }
+
+    if (platform === 'whatsapp') {
+        window.open('https://wa.me/?text=' + encodeURIComponent(url), '_blank', 'noopener');
+    } else if (platform === 'facebook') {
+        window.open('https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url), '_blank', 'noopener');
+    } else {
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(url);
+            } else {
+                const input = document.getElementById('referralLink');
+                input.select();
+                document.execCommand('copy');
+            }
+            msg = msg || '✅ Lyen kopye! Pataje l pou jwenn rekonpans.';
+        } catch (e) {
+            msg = '⚠️ Kopi pa mache. Seleksyone lyen an manyèlman.';
+        }
+    }
+    showShareMsg(msg);
 }
 </script>
 

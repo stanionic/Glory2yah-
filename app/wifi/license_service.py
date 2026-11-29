@@ -20,11 +20,12 @@ from app.wifi.models import (GATEWAY_ENROLLED, VENDOR_ACTIVE, WifiSubscription, 
 from app.wifi.policy import get_policy
 from app.wifi.vendor_service import audit
 
-_BAD_STATES = ('GRACE', 'EXPIRED', 'SUSPENDED', 'NO_PLAN')
+_BAD_STATES = ('GRACE', 'EXPIRED', 'SUSPENDED', 'PENDING', 'NO_PLAN')
 _MESSAGES = {
     'GRACE': ('Abònman Wi-Fi ou ekspire', 'Peryòd gras la kòmanse. Renouvle abònman an pou kontinye vann nouvo fòfè.'),
     'EXPIRED': ('Abònman Wi-Fi ou fini', 'Nouvo vant ak aktivasyon yo sispann. Kliyan ki deja peye yo kontinye. Renouvle pou rekòmanse.'),
     'SUSPENDED': ('Kont Wi-Fi ou sispann', 'Kontakte administratè a. Kliyan ki deja peye yo pa afekte.'),
+    'PENDING': ('Kont Wi-Fi ou ap tann apwobasyon', 'Yon administratè dwe aktive kont vandè ou anvan ou ka vann.'),
     'NO_PLAN': ('Pa gen plan Wi-Fi aktif', 'Abònman pou ka vann nouvo fòfè.'),
 }
 
@@ -42,11 +43,14 @@ def issue_license(gw, vendor):
     sub_end = db.session.query(func.max(WifiSubscription.period_end)).filter_by(
         vendor_id=vendor.id).scalar()
     ok = vendor.status == VENDOR_ACTIVE and gw.status == GATEWAY_ENROLLED
+    # The router refuses a grace > 30 days (gateway_agent/license.py). Clamp here
+    # so an older/over-wide policy can never produce a license the router rejects.
+    grace = max(0, min(int(get_policy('offline_grace_days')), 30))
     payload = {'v': 1, 'k': 'license', 'lid': 'lc_' + secrets.token_hex(8),
                'vendor': vendor.vendor_uid, 'gw': gw.gateway_uid, 'iat': int(time.time()),
                'trial_exp': _epoch(trial.expires_at) if trial else None,
                'sub_exp': _epoch(sub_end), 'eff': _epoch(ss.effective_until(vendor)),
-               'grace': get_policy('offline_grace_days'), 'status': 'ACTIVE' if ok else 'SUSPENDED'}
+               'grace': grace, 'status': 'ACTIVE' if ok else 'SUSPENDED'}
     body = _b64u(json.dumps(payload, separators=(',', ':'), sort_keys=True).encode())
     return body + '.' + _b64u(signing.sign_bytes(body.encode()))
 

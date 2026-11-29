@@ -15,14 +15,26 @@
 .wz-chip{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.4px}
 .wz-ONLINE,.wz-ESSAI,.wz-ABONNÉ,.wz-ACTIVE,.wz-SETTLED{background:#dcfce7;color:#166534}
 .wz-OFFLINE,.wz-GRÂCE,.wz-HELD{background:#fef9c3;color:#854d0e}
-.wz-EXPIRÉ,.wz-SUSPENDU,.wz-SUSPENDED,.wz-REVOKED,.wz-SANS{background:#fee2e2;color:#991b1b}
+.wz-EXPIRÉ,.wz-SUSPENDU,.wz-SUSPENDED,.wz-REVOKED,.wz-SANS,.wz-SANSPLAN{background:#fee2e2;color:#991b1b}
+.wz-PENDING,.wz-ANNANTANT{background:#fef3c7;color:#92400e}
 .wz-REFUNDED,.wz-CONFLICT{background:#e0e7ff;color:#3730a3}
 .wz-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #eef2ff}
 .wz-row:last-child{border-bottom:0}
 .wz-btn{display:block;width:100%;border:0;border-radius:12px;padding:12px;font-size:15px;font-weight:700;color:#fff;background:#1d4ed8;cursor:pointer;text-align:center;text-decoration:none}
+.wz-btn.sm{padding:7px 10px;font-size:12px;width:auto;border-radius:9px}
+.wz-btn.alt{background:#0b6b3a}.wz-btn.warn{background:#b91c1c}
 .wz-input{width:100%;box-sizing:border-box;padding:12px;border:1.5px solid #c7d2fe;border-radius:12px;font-size:16px;margin-bottom:10px}
+.wz-input.sm{padding:8px;font-size:14px;margin-bottom:6px}
 .wz-steps{display:grid;gap:10px}.wz-steps div{background:#fff;border-radius:14px;padding:12px}
 .wz-note{font-size:12px;color:#64748b;margin-top:8px}.wz-empty{color:#64748b;font-size:14px}
+.wz-token{background:#eef2ff;border:1px dashed #6366f1;border-radius:12px;padding:12px;margin-bottom:12px}
+.wz-token code{display:block;font-size:15px;word-break:break-all;background:#fff;padding:10px;border-radius:8px;margin:6px 0;user-select:all}
+.wz-token pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;font-size:11px;line-height:1.5;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;margin:6px 0}
+.wz-uid{font-family:ui-monospace,monospace;font-size:11px;color:#64748b}
+.wz-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.wz-details{margin-top:8px}.wz-details summary{cursor:pointer;color:#1d4ed8;font-size:13px;font-weight:700}
+.wz-codes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:8px}
+.wz-codes code{background:#fff;border:1px solid #c7d2fe;border-radius:8px;padding:6px;font-size:13px;user-select:all}
 </style>
 <div class="wz-wrap"><div class="wz-in">
 
@@ -65,11 +77,52 @@
       <div class="wz-note">{% if not can_sell %}Nouvo vant yo sispann jiskaske ou renouvle. Kliyan ki deja peye yo kontinye.{% else %}Ou ka renouvle lè rete 7 jou oswa mwens.{% endif %}</div>
     </div>
 
-    <div class="wz-card" style="margin-bottom:14px"><h3>Pòtay (gateways)</h3>
+    <div class="wz-card" style="margin-bottom:14px"><h3>Pòtay (routè mwen)</h3>
+      {% if new_token %}
+        <div class="wz-token">
+          <strong>Jeton an pare — kopye l kounye a.</strong>
+          <code id="uwz-token">{{ new_token }}</code>
+          <div class="wz-note">Li valab jiska {{ token_expires.strftime('%d/%m/%Y %H:%M') }}
+            epi li ka sèvi <strong>yon sèl fwa</strong>. Li p ap parèt ankò.</div>
+          <div class="wz-note">Sou routè a (ajan pòtay la):</div>
+          <pre>python -m gateway_agent enroll --data-dir /opt/uwz --cloud-url {{ cloud_url }} --token {{ new_token }}
+python -m gateway_agent serve --data-dir /opt/uwz --cloud-url {{ cloud_url }} --portal-url http://&lt;IP-ROUTER&gt;:8080 --access ndsctl</pre>
+          <div class="wz-note">Ranplase <code>&lt;IP-ROUTER&gt;</code> ak adrès LAN routè a (pa yon adrès piblik).
+            <code>serve</code> lanse pòtay la, senkronizasyon an ak antretyen an ansanm.</div>
+          <div class="wz-note">Pou kliyan ki poko konekte ka rive sou paj peman an, enstale règ pare-feu a:</div>
+          <pre>python -m gateway_agent firewall --cloud-url {{ cloud_url }} --portal-url http://&lt;IP-ROUTER&gt;:8080 --out-dir /etc/nodogsplash</pre>
+          <div class="wz-note">Se routè a ki jere kliyan yo ak trafik entènèt la. Sistèm nan sèlman jere kont vandè a.</div>
+        </div>
+      {% endif %}
+      {% if can_sell %}
+        <form method="post" action="{{ url_for('wifi_ui.zone_gateway_token') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input class="wz-input" name="name" maxlength="80"
+                 placeholder="Non routè a (ex. Biwo, Kay mwen)" required>
+          <button class="wz-btn" type="submit">Kreye jeton pou konekte routè a</button>
+        </form>
+        {% if not new_token %}
+        <div class="wz-note">Enstale ajan pòtay la sou routè a epi kopye jeton an. Routè a ap
+          konekte tèt li; Glory2Yah pa janm okipe trafik kliyan yo.</div>
+        {% endif %}
+      {% else %}
+        <div class="wz-note">Renouvle abònman an pou w ka ajoute yon routè.</div>
+      {% endif %}
       {% for g in gateways %}
-        <div class="wz-row"><span>{{ g.name }} <span class="wz-sub">· vu {{ g.seen }}</span></span>
-          <span class="wz-chip wz-{{ g.status }}">{{ g.status }}</span></div>
-      {% else %}<div class="wz-empty">Pa gen pòtay ankò. Kreye yon jeton enskripsyon pou konekte premye pòtay ou a.</div>{% endfor %}
+        <div class="wz-row"><span>{{ g.name }}
+          <span class="wz-sub">· vu {{ g.seen }}</span>
+          <span class="wz-uid">{{ g.uid }}</span></span>
+          <span style="display:flex;gap:6px;align-items:center">
+            <span class="wz-chip wz-{{ g.status }}">{{ g.status }}</span>
+            {% if g.status != 'REVOKED' %}
+            <form method="post" action="{{ url_for('wifi_ui.zone_gateway_revoke', gateway_id=g.id) }}"
+                  onsubmit="return confirm('Revoke pòtay sa a nèt ?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="wz-btn sm warn" type="submit">Revoke</button>
+            </form>
+            {% endif %}
+          </span></div>
+      {% else %}{% if not new_token %}<div class="wz-empty">Pa gen pòtay ankò. Kreye yon jeton anwo a pou konekte premye routè ou a.</div>{% endif %}{% endfor %}
     </div>
 
     <div class="wz-card" style="margin-bottom:14px"><h3>Fòfè</h3>
@@ -77,13 +130,116 @@
         <div class="wz-row"><span>{{ p.name }} <span class="wz-sub">· {{ p.duration_minutes }} minit</span></span>
           <span>{% if p.price_gkach %}{{ p.price_gkach }} Gkach{% else %}Gratis{% endif %}
           {% if not p.is_active %}<span class="wz-chip wz-SUSPENDED">INAKTIF</span>{% endif %}</span></div>
+        <div class="wz-cols">
+          <form method="post" action="{{ url_for('wifi_ui.zone_package_toggle', package_id=p.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="wz-btn sm {{ 'warn' if p.is_active else 'alt' }}" type="submit">
+              {{ 'Dezaktive' if p.is_active else 'Aktive' }}</button>
+          </form>
+        </div>
+        <details class="wz-details"><summary>Modifye {{ p.name }}</summary>
+          <form method="post" action="{{ url_for('wifi_ui.zone_package_update', package_id=p.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="wz-cols">
+              <input class="wz-input sm" name="name" value="{{ p.name }}" maxlength="80" required>
+              <input class="wz-input sm" name="price_gkach" type="number" min="0" value="{{ p.price_gkach }}" required>
+              <input class="wz-input sm" name="duration_minutes" type="number" min="1" value="{{ p.duration_minutes }}" required>
+              <input class="wz-input sm" name="max_devices" type="number" min="1" max="10" value="{{ p.max_devices }}" required>
+              <input class="wz-input sm" name="data_mb" type="number" min="1" placeholder="Done MB (vid = san limit)" value="{{ p.data_mb if p.data_mb is not none else '' }}">
+              <input class="wz-input sm" name="down_kbps" type="number" min="64" placeholder="Desann kbps" value="{{ p.down_kbps if p.down_kbps is not none else '' }}">
+              <input class="wz-input sm" name="up_kbps" type="number" min="64" placeholder="Monte kbps" value="{{ p.up_kbps if p.up_kbps is not none else '' }}">
+              <input class="wz-input sm" name="voucher_valid_days" type="number" min="1" value="{{ p.voucher_valid_days }}" required>
+            </div>
+            <label class="wz-note"><input type="checkbox" name="is_active" {% if p.is_active %}checked{% endif %}> Aktif</label>
+            <button class="wz-btn sm" type="submit">Sove</button>
+          </form>
+        </details>
       {% else %}<div class="wz-empty">Pa gen fòfè ankò.</div>{% endfor %}
+      <details class="wz-details" style="margin-top:10px"><summary>+ Kreye yon fòfè</summary>
+        <form method="post" action="{{ url_for('wifi_ui.zone_package_create') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input class="wz-input sm" name="name" maxlength="80" placeholder="Non fòfè (ex. 1 èdtan)" required>
+          <div class="wz-cols">
+            <input class="wz-input sm" name="price_gkach" type="number" min="0" value="50" required>
+            <input class="wz-input sm" name="duration_minutes" type="number" min="1" value="60" required>
+            <input class="wz-input sm" name="max_devices" type="number" min="1" max="10" value="1" required>
+            <input class="wz-input sm" name="data_mb" type="number" min="1" placeholder="Done MB (opsyonèl)">
+            <input class="wz-input sm" name="down_kbps" type="number" min="64" placeholder="Desann kbps">
+            <input class="wz-input sm" name="up_kbps" type="number" min="64" placeholder="Monte kbps">
+            <input class="wz-input sm" name="voucher_valid_days" type="number" min="1" value="30" required>
+          </div>
+          <label class="wz-note"><input type="checkbox" name="is_active" checked> Aktif</label>
+          <button class="wz-btn sm alt" type="submit">Kreye fòfè</button>
+        </form>
+      </details>
+    </div>
+
+    <div class="wz-card" style="margin-bottom:14px"><h3>Pòtay piblik (branding)</h3>
+      <form method="post" action="{{ url_for('wifi_ui.zone_portal_update') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="wz-cols">
+          <input class="wz-input sm" name="brand_name" maxlength="60" value="{{ portal.brand_name }}" required>
+          <input class="wz-input sm" name="brand_color" maxlength="7" value="{{ portal.brand_color }}" placeholder="#0b6b3a" required>
+        </div>
+        <textarea class="wz-input sm" name="welcome_text" maxlength="240" rows="2"
+                  placeholder="Mesaj akeyi (opsyonèl)">{{ portal.welcome_text }}</textarea>
+        <label class="wz-note"><input type="checkbox" name="voucher_enabled" {% if portal.voucher_enabled %}checked{% endif %}> Vouchè aktive</label>
+        <label class="wz-note"><input type="checkbox" name="free_access_enabled" {% if portal.free_access_enabled %}checked{% endif %}> Aksè gratis aktive</label>
+        <div class="wz-cols">
+          <select class="wz-input sm" name="free_package_id">
+            <option value="">— Pa gen fòfè gratis —</option>
+            {% for p in free_packages %}<option value="{{ p.id }}" {% if portal.free_package_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+          </select>
+          <input class="wz-input sm" name="free_cooldown_hours" type="number" min="1" max="720"
+                 value="{{ portal.free_cooldown_hours }}" placeholder="Kowoldown èdtan">
+        </div>
+        <button class="wz-btn sm" type="submit">Sove pòtay la</button>
+      </form>
+      <div class="wz-note">Fòfè gratis yo dwe gen pri 0. Se pòtay la ki montre yo bay kliyan yo.</div>
+    </div>
+
+    <div class="wz-card" style="margin-bottom:14px"><h3>Vouchè</h3>
+      {% if new_codes %}
+        <div class="wz-token">
+          <strong>Kòd yo pare — kopye yo kounye a.</strong>
+          <div class="wz-note">Batch {{ voucher_batch }} · ekspire {{ voucher_expires.strftime('%d/%m/%Y') }}
+            · yo p ap parèt ankò.</div>
+          <div class="wz-codes">{% for c in new_codes %}<code>{{ c }}</code>{% endfor %}</div>
+        </div>
+      {% endif %}
+      <div class="wz-row"><span>Disponib</span><span class="wz-chip wz-ACTIVE">{{ voucher_counts.UNUSED }}</span></div>
+      <div class="wz-row"><span>Itilize</span><span>{{ voucher_counts.REDEEMED }}</span></div>
+      <div class="wz-row"><span>Revoke</span><span>{{ voucher_counts.REVOKED }}</span></div>
+      <details class="wz-details" style="margin-top:10px"><summary>+ Jenere yon batch vouchè</summary>
+        <form method="post" action="{{ url_for('wifi_ui.zone_voucher_generate') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <select class="wz-input sm" name="package_id" required>
+            <option value="">— Fòfè —</option>
+            {% for p in packages if p.is_active %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+          </select>
+          <select class="wz-input sm" name="gateway_id" required>
+            <option value="">— Pòtay —</option>
+            {% for g in gateways if g.status == 'ENROLLED' %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
+          </select>
+          <div class="wz-cols">
+            <input class="wz-input sm" name="count" type="number" min="1" max="500" value="10" required>
+            <input class="wz-input sm" name="expires_in_days" type="number" min="1" max="365" placeholder="Ekspire nan jou (opsyonèl)">
+            <input class="wz-input sm" name="label" maxlength="60" placeholder="Etikèt (opsyonèl)">
+          </div>
+          <button class="wz-btn sm alt" type="submit">Jenere kòd</button>
+        </form>
+        <div class="wz-note">Kòd yo pa janm sere an klè: sèlman yon anprint. Yon fwa jenere, kopye yo touswit.</div>
+      </details>
     </div>
 
     <div class="wz-card" style="margin-bottom:14px"><h3>Peman kliyan yo</h3>
       <div class="wz-row"><span>Resevwa</span><span class="wz-chip wz-SETTLED">{{ payment_totals.SETTLED }} Gkach</span></div>
       <div class="wz-row"><span>An atant livrezon</span><span class="wz-chip wz-HELD">{{ payment_totals.HELD }} Gkach</span></div>
       <div class="wz-row"><span>Rembouse</span><span class="wz-chip wz-REFUNDED">{{ payment_totals.REFUNDED }} Gkach</span></div>
+      {% for p in payments %}
+        <div class="wz-row"><span>{{ p.package_name }} <span class="wz-sub">· {{ p.amount_gkach }} Gkach</span></span>
+          <span class="wz-chip wz-{{ p.status }}">{{ p.status }}</span></div>
+      {% endfor %}
     </div>
   {% else %}
     <div class="wz-card" style="margin-bottom:14px"><h3>Vin yon vandè Entènèt</h3>

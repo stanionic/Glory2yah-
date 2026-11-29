@@ -38,6 +38,9 @@ MAX_BATCH = 200
 MAX_EVENT_PAYLOAD = 16 * 1024
 EVENT_TYPES = {'session.started', 'session.ended', 'voucher.redeemed', 'ticket.redeemed',
                'usage.recorded', 'payment.pending', 'gateway.event'}
+# Events with a server-side money/state effect. They are acked only after the
+# effect committed (see ingest_events / _process_business_event).
+_BUSINESS_TYPES = ('voucher.redeemed', 'ticket.redeemed', 'usage.recorded', 'gateway.event')
 _NONCE_RE = re.compile(r'^[A-Za-z0-9_\-]{16,64}$')
 _UID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
@@ -64,9 +67,17 @@ def create_enrollment_token(vendor, name, actor_user_id=None, ip=None):
     name = (name or '').strip()
     if not (2 <= len(name) <= 80):
         raise GatewayError('Gateway name must be 2-80 characters')
+    # Count BOTH enrolled gateways and still-valid unused tokens. Counting only
+    # gateways let a vendor request N tokens in a burst (each saw 0 gateways)
+    # and then enroll N gateways, bypassing the per-vendor limit.
+    limit = get_policy('max_gateways_per_vendor')
     active = WifiGateway.query.filter(WifiGateway.vendor_id == vendor.id,
                                       WifiGateway.status != GATEWAY_REVOKED).count()
-    if active >= get_policy('max_gateways_per_vendor'):
+    pending = WifiGatewayEnrollment.query.filter(
+        WifiGatewayEnrollment.vendor_id == vendor.id,
+        WifiGatewayEnrollment.used_at.is_(None),
+        WifiGatewayEnrollment.expires_at > utcnow()).count()
+    if active + pending >= limit:
         raise GatewayError('Gateway limit reached for this vendor', 409)
     token = 'uwz1_' + secrets.token_urlsafe(32)
     expires = utcnow() + timedelta(minutes=get_policy('enrollment_token_minutes'))
@@ -98,6 +109,12 @@ def enroll_gateway(token, public_key_b64, agent_version=None, ip=None):
     if WifiGateway.query.filter_by(public_key=pub).first():
         raise GatewayError('This key is already enrolled', 409)
     vendor = db.session.get(WifiVendor, enr.vendor_id)
+    # Backstop: a token may predate a policy change (or have been issued before
+    # the token-count fix). Enforce the limit again at enrollment time.
+    active = WifiGateway.query.filter(WifiGateway.vendor_id == vendor.id,
+                                      WifiGateway.status != GATEWAY_REVOKED).count()
+    if active >= get_policy('max_gateways_per_vendor'):
+        raise GatewayError('Gateway limit reached for this vendor', 409)
     gw = WifiGateway(vendor_id=vendor.id, gateway_uid='gw_' + secrets.token_hex(8),
                      name=enr.name, public_key=pub, enrolled_at=utcnow(),
                      agent_version=(agent_version or '')[:32] or None, last_ip=ip)
@@ -224,16 +241,26 @@ def _parse_dt(v):
 
 
 def ingest_events(gw, events):
-    """Idempotent: re-sending an event_id is acknowledged, never stored twice."""
+    """Idempotent AND durable: an event is acknowledged only when its business
+    effect has been applied.
+
+    The raw row and the effect live in different savepoints, so a handler
+    failure used to leave ``processed_at`` NULL while the event was still
+    acked. The gateway then dropped it and a ticket redemption / voucher use
+    was lost forever (the seller was never paid, the purchase stayed HELD).
+    Now an unprocessed event is not acked, and a re-sent duplicate is
+    reprocessed before being acked.
+    """
     if not isinstance(events, list) or len(events) > MAX_BATCH:
         raise GatewayError(f'events must be a list of at most {MAX_BATCH}')
-    acked, rejected, accepted, dups = [], [], 0, 0
+    acked, rejected, accepted, dups, reprocessed, retry = [], [], 0, 0, 0, 0
     for ev in events:
         err = _validate_event(ev)
         if err:
             rejected.append({'event_id': ev.get('event_id') if isinstance(ev, dict) else None,
                              'reason': err})
             continue
+        is_business = ev['type'] in _BUSINESS_TYPES
         try:
             with db.session.begin_nested():
                 db.session.add(WifiOfflineEvent(
@@ -241,19 +268,37 @@ def ingest_events(gw, events):
                     gateway_id=gw.id, event_id=ev['event_id'], seq=ev['seq'],
                     event_type=ev['type'],
                     payload=json.dumps(ev['payload'], separators=(',', ':')),
-                    gateway_created_at=_parse_dt(ev.get('created_at') or '')))
+                    gateway_created_at=_parse_dt(ev.get('created_at') or ''),
+                    # non-business events have nothing to apply
+                    processed_at=None if is_business else utcnow()))
                 db.session.flush()
-            accepted += 1
-            if ev['type'] in ('voucher.redeemed', 'ticket.redeemed', 'usage.recorded', 'gateway.event'):
-                _process_business_event(gw, ev)
         except IntegrityError:
             dups += 1
-        acked.append(ev['event_id'])
+            row = WifiOfflineEvent.query.filter_by(
+                gateway_id=gw.id, event_id=ev['event_id']).first()
+            if row is None:
+                retry += 1                 # never ack what we cannot account for
+            elif row.processed_at is None:
+                # stored by an earlier attempt whose handler failed: retry now
+                if _process_business_event(gw, ev):
+                    reprocessed += 1
+                    acked.append(ev['event_id'])
+                else:
+                    retry += 1
+            else:
+                acked.append(ev['event_id'])
+            continue
+        accepted += 1
+        if is_business and not _process_business_event(gw, ev):
+            retry += 1
+        else:
+            acked.append(ev['event_id'])
     db.session.add(WifiSyncLog(vendor_id=gw.vendor_id, gateway_id=gw.id,
                                received=len(events), accepted=accepted,
                                duplicates=dups, rejected=len(rejected)))
     db.session.commit()
-    return {'acked': acked, 'rejected': rejected, 'accepted': accepted, 'duplicates': dups}
+    return {'acked': acked, 'rejected': rejected, 'accepted': accepted,
+            'duplicates': dups, 'reprocessed': reprocessed, 'retry': retry}
 
 
 # ------------------------------ router inventory ----------------------------
@@ -308,17 +353,32 @@ def router_summary(vendor_id):
 
 
 def _process_business_event(gw, ev):
-    """Business processing never fails the sync: the raw event is already stored."""
+    """Apply the business effect. Returns True only when it is safe to ack.
+
+    Raw events are already stored by the caller; a failure here must NOT
+    acknowledge the event, otherwise the gateway drops it and the effect is
+    lost forever.
+    """
     from app.wifi import license_service as lsv
     from app.wifi import purchase_service as psv
     from app.wifi import voucher_service as vsv
-    handler = {'gateway.event': lsv.apply_gateway_event, 'voucher.redeemed': vsv.apply_redemption,
+    handler = {'gateway.event': lsv.apply_gateway_event,
+               'voucher.redeemed': vsv.apply_redemption,
                'ticket.redeemed': psv.apply_ticket_redeemed,
-               'usage.recorded': psv.apply_usage}[ev['type']]
+               'usage.recorded': psv.apply_usage}.get(ev['type'])
+    if handler is None:
+        return True
     try:
         with db.session.begin_nested():
             handler(gw, ev['event_id'], ev['payload'])
-            WifiOfflineEvent.query.filter_by(gateway_id=gw.id, event_id=ev['event_id']).update(
-                {'processed_at': utcnow()})
-    except Exception:
-        audit(f"{ev['type']}.error", gw.vendor_id, None, f'gw={gw.gateway_uid}')
+            updated = WifiOfflineEvent.query.filter_by(
+                gateway_id=gw.id, event_id=ev['event_id']).update(
+                    {'processed_at': utcnow()}, synchronize_session=False)
+            if updated != 1:
+                raise RuntimeError(f'event row not found (updated={updated})')
+    except Exception as exc:
+        audit(f"{ev['type']}.error", gw.vendor_id, None,
+              f'gw={gw.gateway_uid} event={ev["event_id"]} '
+              f'{type(exc).__name__}: {str(exc)[:120]}')
+        return False
+    return True

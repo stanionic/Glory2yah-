@@ -4,7 +4,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import pytest
 
@@ -446,6 +446,42 @@ def test_an_expired_unredeemed_ticket_is_refused(app, shop):
     t = _ticket(app, shop)
     shop.offset = 31 * 60                                                          # ticket valid 30 min
     assert send_ticket(shop, t)[0] == 400 and shop.access.calls == []
+
+
+def test_idempotent_replay_refuses_a_purchase_that_already_settled(app, shop):
+    bid, bwa = _buyer(app, 1000)
+    r1 = buy(app, bid, shop, key='settled-key-0001')
+    assert r1.status_code == 201
+    send_ticket(shop, r1.json['purchase']['ticket'])
+    assert shop.agent.run_once()['synced'] == 1
+    r2 = buy(app, bid, shop, key='settled-key-0001')                                # same key replayed
+    assert r2.status_code == 409 and 'settled' in r2.json['error'].lower()
+    assert bal(app, bwa) == 950 and bal(app, shop.vendor_wa) == 50                  # no double charge
+
+
+def test_idempotent_replay_refuses_an_expired_ticket(app, shop):
+    bid, bwa = _buyer(app, 1000)
+    r1 = buy(app, bid, shop, key='expired-key-0001')
+    assert r1.status_code == 201
+    with app.app_context():
+        WifiPurchase.query.update({'ticket_expires_at': vs.utcnow() - timedelta(minutes=1)})
+        db.session.commit()
+    r2 = buy(app, bid, shop, key='expired-key-0001')
+    assert r2.status_code == 409 and 'expired' in r2.json['error'].lower()
+    assert bal(app, bwa) == 950                                                     # charged once
+
+
+def test_purchase_without_a_signing_key_fails_before_debiting(app, shop, monkeypatch):
+    bid, bwa = _buyer(app, 1000)
+    from app.wifi import signing
+    app.config['TESTING'] = False
+    app.debug = False
+    monkeypatch.delenv(signing.ENV_VAR, raising=False)
+    r = buy(app, bid, shop)
+    assert r.status_code == 503 and 'signing' in r.json['error'].lower()
+    assert bal(app, bwa) == 1000                                                    # untouched
+    with app.app_context():
+        assert WifiPurchase.query.count() == 0
 
 
 def test_ticket_guessing_is_rate_limited_per_device(app, shop):

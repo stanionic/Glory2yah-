@@ -1162,9 +1162,91 @@ def api_gkach_rate():
     return jsonify({'rate': rate})
 
 
+def _ad_referral_context(ad_id):
+    """Resolve a per-AD referral link for ``view_ad``.
+
+    * pays the sharer for a unique logged-in click,
+    * stores last-click attribution so a later purchase credits the sharer,
+    * remembers a referral seen while logged out (session fallback),
+    * builds the current viewer's own signed share link.
+
+    Never raises: a broken referral must never break the ad page.
+    """
+    ctx = {
+        'ad_share_url': None,
+        'source_ref': None,
+        'referral_owner': None,
+        'device_to_set': None,
+    }
+    try:
+        from flask import session as _session
+        from app import db as _db
+        from app.models.user import User as _User
+        from app.services.ad_reward_service import AdRewardService
+
+        ref_token = (request.args.get('ref') or '').strip()
+        source_ref = ref_token or None
+        referrer_id = AdRewardService.read_token(ref_token, ad_id) if ref_token else None
+
+        # A visitor clicked a referral link while logged out: remember it so the
+        # click still counts once they log in and come back to the ad.
+        if referrer_id is None and not ref_token:
+            pending = _session.get('pending_ad_ref') or {}
+            if isinstance(pending, dict) and pending.get('ad_id') == ad_id:
+                source_ref = pending.get('ref')
+                referrer_id = AdRewardService.read_token(source_ref, ad_id)
+        elif referrer_id is not None and not current_user.is_authenticated:
+            _session['pending_ad_ref'] = {'ad_id': ad_id, 'ref': ref_token}
+
+        if referrer_id is not None:
+            try:
+                referrer = _db.session.get(_User, int(referrer_id))
+            except (TypeError, ValueError):
+                referrer = None
+            if referrer and getattr(referrer, 'is_active', False) and referrer.whatsapp:
+                ctx['referral_owner'] = referrer
+                viewer = current_user.whatsapp if current_user.is_authenticated else None
+                if viewer and viewer != referrer.whatsapp:
+                    device_id = None
+                    try:
+                        from app.routes.share import (
+                            _get_or_create_device_id, _sign_device_id,
+                        )
+                        device_id = _get_or_create_device_id()
+                        ctx['device_to_set'] = _sign_device_id(device_id)
+                    except Exception:
+                        device_id = None
+                    try:
+                        AdRewardService.track_click(
+                            ad_id,
+                            referrer.whatsapp,
+                            viewer,
+                            clicker_ip=request.remote_addr or '',
+                            clicker_device=device_id,
+                        )
+                    except Exception:
+                        _db.session.rollback()
+                    try:
+                        AdRewardService.set_attribution(
+                            ad_id, viewer, referrer.whatsapp)
+                    except Exception:
+                        _db.session.rollback()
+
+        if current_user.is_authenticated and getattr(current_user, 'whatsapp', None):
+            try:
+                ctx['ad_share_url'] = AdRewardService.share_url(
+                    ad_id, current_user.id, external=True)
+            except Exception:
+                ctx['ad_share_url'] = None
+        ctx['source_ref'] = source_ref
+    except Exception:
+        current_app.logger.exception('ad referral context failed ad=%s', ad_id)
+    return ctx
+
+
 @main_bp.route('/ad/<ad_id>')
 def view_ad(ad_id):
-    """View individual ad details (public route)"""
+    """View individual ad details (public route)."""
     try:
         # BUGFIX: increment views FIRST, then read the fresh dict so the page
         # shows the updated count (previously the stale pre-increment count was
@@ -1179,12 +1261,30 @@ def view_ad(ad_id):
             viewer_whatsapp=(current_user.whatsapp if current_user.is_authenticated else None),
             page_url=url_for('main.view_ad', ad_id=ad_id, _external=True),
         )
-        return render_template(
+        referral_ctx = _ad_referral_context(ad_id)
+        response = make_response(render_template(
             'ad_detail.html',
             ad=ad,
             contact_url=contact_url,
-            current_user=current_user
-        )
+            current_user=current_user,
+            ad_share_url=referral_ctx['ad_share_url'],
+            source_ref=referral_ctx['source_ref'],
+            referral_owner=referral_ctx['referral_owner'],
+            ad_click_reward=int(current_app.config.get('GKACH_AD_CLICK_REWARD', 1) or 0),
+            ad_share_reward=int(current_app.config.get('GKACH_AD_SHARE_REWARD', 1) or 0),
+            ad_purchase_reward=int(current_app.config.get('GKACH_AD_PURCHASE_REWARD', 10) or 0),
+            ad_purchase_pct=int(current_app.config.get('GKACH_AD_PURCHASE_PCT', 5) or 0),
+        ))
+        if referral_ctx.get('device_to_set'):
+            response.set_cookie(
+                'g2y_device',
+                referral_ctx['device_to_set'],
+                max_age=60 * 60 * 24 * 365,
+                httponly=True,
+                samesite='Lax',
+                secure=request.is_secure,
+            )
+        return response
     except Exception as e:
         current_app.logger.error(f"view_ad failed for ad_id={ad_id}: {e}")
         flash('Piblisite sa a pa jwenn.', 'error')

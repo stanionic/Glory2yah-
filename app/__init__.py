@@ -305,6 +305,19 @@ def create_app(config_name=None):
     else:
         socketio.init_app(app, cors_allowed_origins=_cors_origins)
         app.logger.warning('SocketIO running without Redis message queue')
+
+    # Private per-user room so NotificationHub.send_realtime() reaches the
+    # logged-in browser in real time (reward clicks, shares and sales).
+    # Registering again on a second create_app() simply replaces the handler.
+    @socketio.on('connect')
+    def _g2y_join_user_room(*_args, **_kwargs):
+        try:
+            from flask_login import current_user as _cu
+            from flask_socketio import join_room
+            if _cu and getattr(_cu, 'is_authenticated', False):
+                join_room(f'user_{_cu.id}')
+        except Exception:
+            pass
     
     # Custom template filter to get video embed URL (autoplay on viewport)
     # Handles YouTube (watch/shorts/embed/youtu.be/m.youtube), Vimeo, TikTok,
@@ -528,6 +541,9 @@ def create_app(config_name=None):
         from app.models.batch import Batch
         from app.models.batch_click import BatchClick
         from app.models.batch_ad import BatchAd
+        # Per-AD sharing rewards (click / share / re-share / purchase ledger).
+        from app.models.ad_reward_event import AdRewardEvent
+        from app.models.ad_attribution import AdAttribution
         from app.models.gkach_transaction import GkachTransaction
         from app.models.cart import CartItem
         from app.models.message import Message
@@ -2206,7 +2222,9 @@ def register_error_handlers(app):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['X-XSS-Protection'] = '1; mode=block'
-        response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        # Views that render one-time secrets (Wi-Fi router token page) set a
+        # stricter no-referrer; do not overwrite it here.
+        response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
         # Permissions-Policy: restrict powerful APIs, but allow camera/mic same-origin
         # (required by Konferans/WebRTC video conference — blocking them breaks the module)
         response.headers['Permissions-Policy'] = (

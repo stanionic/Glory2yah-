@@ -120,6 +120,63 @@
             {% endif %}
         </div>
     </div>
+
+    <div class="admin-card" style="margin-top:24px;">
+        <div class="admin-card-header" style="background: linear-gradient(135deg, #065f46 0%, #10b981 100%); color:#fff;">
+            <h3 style="color:#fff;"><i class="fas fa-share-alt"></i> Rekonpans pa AD (Klik / Pataj / Vant)</h3>
+        </div>
+        <div class="admin-card-body">
+            {% if ad_entries %}
+            <div class="table-responsive">
+                <table class="table table-striped table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Moun ki Pataje</th>
+                            <th>AD</th>
+                            <th>Klik</th>
+                            <th>Pataj</th>
+                            <th>Re-pataj</th>
+                            <th>Vant</th>
+                            <th>Total Peye</th>
+                            <th>An Atant</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for e in ad_entries %}
+                        <tr>
+                            <td>{{ loop.index }}</td>
+                            <td>
+                                <strong>{{ e.pseudo }}</strong>
+                                <div class="text-muted small">{{ e.referrer_whatsapp }}</div>
+                            </td>
+                            <td>
+                                <strong>{{ e.title }}</strong>
+                                <div class="text-muted small"><code>{{ e.ad_id[:8] }}…</code></div>
+                            </td>
+                            <td><span class="badge badge-success">{{ e.click }}</span></td>
+                            <td><span class="badge badge-info">{{ e.share }}</span></td>
+                            <td><span class="badge badge-secondary">{{ e.reshare }}</span></td>
+                            <td><span class="badge badge-success">{{ e.purchase }}</span></td>
+                            <td><strong>{{ e.earned }}</strong> Gkach</td>
+                            <td>
+                                {% if e.pending %}
+                                <span class="badge badge-warning">{{ e.pending }} Gkach</span>
+                                {% else %}—{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center py-4">
+                <i class="fas fa-share-alt" style="font-size:48px; color:#ccc;"></i>
+                <p class="text-muted mt-3">Pokò gen rekonpans pa AD ankò.</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
 </div>
 
 <style>

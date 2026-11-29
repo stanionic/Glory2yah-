@@ -129,7 +129,9 @@ def test_enrollment_binds_public_key_and_private_key_stays_local(app, vend, tmp_
     ag, _ = _agent(app, tmp_path, vend[0])
     from gateway_agent import keys
     keyfile = tmp_path / 'gw' / keys.KEY_FILE
-    assert oct(os.stat(keyfile).st_mode & 0o777) == '0o600'
+    if os.name == 'posix':
+        # POSIX mode bits; on Windows os.open() ignores them (dev-only platform).
+        assert oct(os.stat(keyfile).st_mode & 0o777) == '0o600'
     with app.app_context():
         gw = WifiGateway.query.one()
         assert gw.public_key == keys.public_b64(ag.key) and gw.vendor_id == vend[1]
@@ -381,3 +383,85 @@ def test_agent_refuses_plain_http_cloud_url():
     t = UrllibTransport()
     with pytest.raises(CloudRejected):
         t.request('POST', 'http://cloud.test/x', {}, b'{}')
+
+
+# ------------------- gateway limit + durable business effects ----------------
+def test_pending_tokens_count_towards_the_gateway_limit(app, vend):
+    """A burst of tokens must not bypass max_gateways_per_vendor."""
+    uid, vid = vend
+    with app.app_context():
+        set_policy('max_gateways_per_vendor', 2)
+        db.session.commit()
+    c = _login(app, uid)
+    assert c.post('/wifi/vendor/gateways/enrollment-tokens', json={'name': 'AA'}).status_code == 201
+    assert c.post('/wifi/vendor/gateways/enrollment-tokens', json={'name': 'BB'}).status_code == 201
+    r = c.post('/wifi/vendor/gateways/enrollment-tokens', json={'name': 'CC'})
+    assert r.status_code == 409                                   # 2 unused tokens already pending
+    with app.app_context():
+        assert WifiGatewayEnrollment.query.filter_by(used_at=None).count() == 2
+
+
+def test_enrollment_rechecks_the_limit_when_the_policy_shrinks(app, vend, tmp_path):
+    uid, vid = vend
+    with app.app_context():
+        set_policy('max_gateways_per_vendor', 3)
+        db.session.commit()
+    c = _login(app, uid)
+    toks = [c.post('/wifi/vendor/gateways/enrollment-tokens',
+                   json={'name': f'T{i}'}).json['token'] for i in range(3)]
+    with app.app_context():
+        set_policy('max_gateways_per_vendor', 1)                  # admin lowers the limit
+        db.session.commit()
+    first = GatewayAgent(str(tmp_path / 'first'), URL, transport=FlaskTransport(app.test_client()))
+    first.enroll(toks[0])
+    second = GatewayAgent(str(tmp_path / 'second'), URL, transport=FlaskTransport(app.test_client()))
+    with pytest.raises(CloudRejected) as e:
+        second.enroll(toks[1])
+    assert e.value.status == 409
+    with app.app_context():
+        assert WifiGateway.query.count() == 1                     # the backstop held
+
+
+def test_event_is_not_acked_when_its_business_effect_fails(app, vend, tmp_path):
+    """A lost handler must leave the event queued, and the retry must apply it."""
+    from app.wifi import purchase_service as psv
+    from app.wifi.models import WifiUsageRecord
+    ag, _ = _agent(app, tmp_path, vend[0])
+    ag.record_event('usage.recorded', {'source': 'free', 'ref': 'free:1',
+                                       'bytes_down': 5, 'bytes_up': 7})
+    real = psv.apply_usage
+    calls = {'n': 0}
+
+    def flaky(gw, event_id, payload):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise RuntimeError('transient DB failure')
+        return real(gw, event_id, payload)
+
+    psv.apply_usage = flaky
+    try:
+        r = ag.run_once()
+        assert r['synced'] == 0 and r['pending'] == 1             # NOT acknowledged
+        with app.app_context():
+            assert WifiOfflineEvent.query.one().processed_at is None
+        r2 = ag.run_once()
+        assert r2['synced'] == 1 and r2['pending'] == 0           # re-sent duplicate reprocessed
+        with app.app_context():
+            assert WifiOfflineEvent.query.one().processed_at is not None
+            assert WifiUsageRecord.query.count() == 1
+    finally:
+        psv.apply_usage = real
+
+
+def test_usage_must_point_at_this_gateways_own_entitlement(app, vend, tmp_path):
+    from app.wifi.models import WifiUsageRecord
+    ag, _ = _agent(app, tmp_path, vend[0])
+    ag.record_event('usage.recorded', {'source': 'voucher', 'ref': 'vch_notmine',
+                                       'bytes_down': 10, 'bytes_up': 10})
+    ag.record_event('usage.recorded', {'source': 'free', 'ref': 'free:42',
+                                       'bytes_down': 10, 'bytes_up': 10})
+    r = ag.run_once()
+    assert r['synced'] == 2                                       # both handled (one rejected)
+    with app.app_context():
+        rows = WifiUsageRecord.query.all()
+        assert len(rows) == 1 and rows[0].ref == 'free:42'

@@ -356,6 +356,9 @@ class VoucherEngine:
                     and hmac.compare_digest(pl['dt'], device_tag(key, dev))
                     and isinstance(pl.get('exp'), int) and not isinstance(pl.get('exp'), bool)
                     and isinstance(pk.get('dur'), int) and 1 <= pk['dur'] <= 525600
+                    and (pk.get('md') is None or (isinstance(pk['md'], int)
+                                                  and not isinstance(pk['md'], bool)
+                                                  and 1 <= pk['md'] <= 10))
                     and all(pk.get(k) is None or (isinstance(pk[k], int) and pk[k] > 0)
                             for k in ('mb', 'dn', 'up')))
             if not good:
@@ -380,7 +383,7 @@ class VoucherEngine:
                 'INSERT INTO entitlements(source,voucher_uid,package_name,started_at,ends_at,'
                 'max_devices,data_mb,down_kbps,up_kbps,ticket_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
                 ('purchase', None, str(pk.get('n', 'Package'))[:40], now, now + pk['dur'] * 60,
-                 1, pk.get('mb'), pk.get('dn'), pk.get('up'), tid))
+                 pk.get('md', 1), pk.get('mb'), pk.get('dn'), pk.get('up'), tid))
             eid = cur.lastrowid
             db.execute('INSERT INTO tickets VALUES(?,?,?)', (tid, dev, now))
             self._attach(eid, dev, now)

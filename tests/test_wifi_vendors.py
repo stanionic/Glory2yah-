@@ -215,6 +215,31 @@ def test_vendor_cannot_use_admin_endpoints_and_admin_can(app):
     assert ac.post('/wifi/admin/policy', json={'bogus': 1}).status_code == 400
 
 
+def test_admin_json_routes_answer_401_403_instead_of_redirecting(app):
+    anon = app.test_client().get('/wifi/admin/vendors')
+    assert anon.status_code == 401 and anon.json['error'] == 'authentication required'
+    with app.app_context():
+        uid = _user().id
+    r = _client(app, uid).get('/wifi/admin/vendors')
+    assert r.status_code == 403 and r.json['error'] == 'admin only'
+    assert _client(app, uid).post('/wifi/admin/gateways/1/suspend').status_code == 403
+
+
+def test_policy_values_are_bounded(ctx):
+    from app.wifi.policy import BOUNDS
+    for bad in (-1, BOUNDS['trial_days'][1] + 1):
+        with pytest.raises(ValueError):
+            set_policy('trial_days', bad)
+    with pytest.raises(ValueError):
+        set_policy('max_gateways_per_vendor', 0)          # must not disable enrollment
+    with pytest.raises(ValueError):
+        set_policy('ticket_valid_minutes', 'abc')
+    with pytest.raises(KeyError):
+        set_policy('not_a_policy', 1)
+    assert set_policy('trial_days', 7) == 7
+    db.session.commit()
+
+
 def test_suspended_vendor_blocked_from_active_only_endpoints(app):
     from flask import jsonify
     from app.wifi.tenancy import wifi_vendor_required

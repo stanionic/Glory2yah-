@@ -19,9 +19,10 @@ for p_ in (ROOT, os.path.join(ROOT, 'tests')):
 from app import create_app, db
 from app.models.user import User
 from app.services.gkach_service import GkachService
+from app.wifi import gateway_service as gs
 from app.wifi import ui as wui
 from app.wifi import vendor_service as vs
-from app.wifi.models import WifiGateway, WifiTrial, WifiVendor
+from app.wifi.models import (WifiGateway, WifiGatewayEnrollment, WifiTrial, WifiVendor)
 from app.wifi.policy import set_policy
 from test_wifi_gateway import _login
 from test_wifi_offline_e2e import MAC1, World
@@ -282,3 +283,54 @@ def test_renewal_problems_are_explained_and_charge_nothing(app, shop):
     anon = app.test_client().post('/wifi/zone/renew', data={'key': 'abcdefgh1234'})
     assert anon.status_code == 302 and '/auth/login' in anon.headers['Location']
     assert 'Idempotency' in _renew(app, shop.uid, 'short').data.decode()       # malformed key refused
+
+
+# ======================= adding my router (enrollment) ======================
+def _router_token(app, uid, name='Biwo', **kw):
+    return _login(app, uid).post('/wifi/zone/gateway-token', data={'name': name}, **kw)
+
+
+def test_seller_can_enter_a_router_from_the_zone_page(app, shop):
+    r = _router_token(app, shop.uid)
+    assert r.status_code == 200
+    html = r.data.decode()
+    tok = re.search(r'id="uwz-token">(uwz1_[A-Za-z0-9_-]+)<', html).group(1)
+    assert 'Jeton an pare' in html and 'yon sèl fwa' in html
+    assert 'gateway_agent enroll' in html and tok in html          # copy-paste commands for the router
+    assert r.headers['Cache-Control'] == 'no-store' and r.headers['Referrer-Policy'] == 'no-referrer'
+    with app.app_context():
+        row = WifiGatewayEnrollment.query.filter_by(used_at=None).one()
+        assert row.token_hash == gs.hash_token(tok)                 # only the hash is stored
+        assert tok not in row.token_hash and row.name == 'Biwo'
+
+
+def test_router_token_is_shown_once_then_only_the_form_remains(app, shop):
+    tok = re.search(r'id="uwz-token">(uwz1_[A-Za-z0-9_-]+)<',
+                    _router_token(app, shop.uid).data.decode()).group(1)
+    later = page(app, shop.uid)
+    assert tok not in later                                        # never re-rendered
+    assert 'Kreye jeton pou konekte routè a' in later and 'name="name"' in later
+    assert 'no-store' in _login(app, shop.uid).get('/wifi/zone').headers['Cache-Control']
+
+
+def test_only_an_active_seller_can_enter_a_router(app, shop):
+    uid, _ = _user(app)
+    r = _router_token(app, uid, follow_redirects=True)
+    assert 'poko vandè' in r.data.decode()                          # signed in, not a seller
+    with app.app_context():
+        vs.suspend_vendor(db.session.get(WifiVendor, shop.vid), 'abuse')
+        db.session.commit()
+    r = _router_token(app, shop.uid, follow_redirects=True)
+    assert 'Subscription inactive' in r.data.decode()               # suspended cannot add routers
+    anon = app.test_client().post('/wifi/zone/gateway-token', data={'name': 'X'})
+    assert anon.status_code == 302 and '/auth/login' in anon.headers['Location']
+    with app.app_context():
+        assert WifiGatewayEnrollment.query.filter_by(used_at=None).count() == 0
+
+
+@pytest.mark.parametrize('name', ['', 'x', '   '])
+def test_router_name_is_validated_and_no_token_is_created(app, shop, name):
+    r = _router_token(app, shop.uid, name=name, follow_redirects=True)
+    assert 'Gateway name must be 2-80 characters' in r.data.decode()
+    with app.app_context():
+        assert WifiGatewayEnrollment.query.filter_by(used_at=None).count() == 0

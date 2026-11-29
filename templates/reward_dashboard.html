@@ -163,6 +163,89 @@ th {
         </div>
     </div>
 
+    {% if per_ad_rewards %}
+    <div class="tracking-table">
+        <h2>Rekonpans pa AD ou pataje</h2>
+        <p>
+            Chak klik inik: <strong>+{{ ad_click_reward }} Gkach</strong> ·
+            Chak pataj: <strong>+{{ ad_share_reward }} Gkach</strong> ·
+            Chak vant: <strong>+{{ ad_purchase_reward }} Gkach + {{ ad_purchase_pct }}%</strong>.
+        </p>
+        <table>
+            <thead>
+                <tr>
+                    <th>AD</th>
+                    <th>Klik</th>
+                    <th>Pataj</th>
+                    <th>Re-pataj</th>
+                    <th>Vant</th>
+                    <th>Total jwenn</th>
+                    <th>An atant</th>
+                    <th>Lyen pataj</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in per_ad_rewards %}
+                <tr>
+                    <td><strong>{{ entry.title }}</strong></td>
+                    <td>{{ entry.click }}</td>
+                    <td>{{ entry.share }}</td>
+                    <td>{{ entry.reshare }}</td>
+                    <td>{{ entry.purchase }}</td>
+                    <td style="color:#28a745; font-weight:600;">{{ entry.earned }} Gkach</td>
+                    <td>
+                        {% if entry.pending %}
+                        <span class="badge badge-warning">{{ entry.pending }} Gkach</span>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td>
+                        <input class="share-url-field" type="url" value="{{ entry.share_url }}" readonly
+                               aria-label="Lyen pataj pou {{ entry.title }}">
+                        <button type="button" class="btn btn-primary" onclick="copyRewardShareLink(this)">
+                            <i class="fas fa-copy"></i> Kopye
+                        </button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if own_ads_share %}
+    <div class="tracking-table">
+        <h2>AD pa w pou pataje</h2>
+        <p>Kopye yon lyen epi pataje l. Chak klik, pataj ak vant sou AD sa a ap peye w.</p>
+        <table>
+            <thead>
+                <tr>
+                    <th>AD</th>
+                    <th>Pri</th>
+                    <th>Lyen pataj</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in own_ads_share %}
+                <tr>
+                    <td><strong>{{ item.ad.title }}</strong></td>
+                    <td>{{ item.ad.price_gkach or 0 }} Gkach</td>
+                    <td>
+                        <input class="share-url-field" type="url" value="{{ item.share_url }}" readonly
+                               aria-label="Lyen pataj pou {{ item.ad.title }}">
+                        <button type="button" class="btn btn-primary" onclick="copyRewardShareLink(this)">
+                            <i class="fas fa-copy"></i> Kopye
+                        </button>
+                        <a class="btn btn-success"
+                           href="https://wa.me/?text={{ item.share_url | urlencode }}"
+                           target="_blank" rel="noopener noreferrer">WhatsApp</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
     {% if share_batches %}
     <div class="tracking-table">
         <h2>Gwoup piblisite pou pataje</h2>

@@ -19,9 +19,9 @@ import hashlib as _hashlib
 
 from flask import (
     Blueprint, redirect, request, url_for, current_app, flash, make_response,
-    render_template,
+    render_template, jsonify,
 )
-from flask_login import current_user
+from flask_login import current_user, login_required
 from itsdangerous import BadSignature, URLSafeSerializer
 from app.services.gkach_service import GkachService
 from app import limiter
@@ -190,6 +190,75 @@ def single_ad(short_id):
     response.headers['Cache-Control'] = 'max-age=60, public, immutable' if is_crawler else 'no-cache, no-store, must-revalidate'
     response.headers['Vary'] = 'User-Agent'
     return response
+
+
+@share_bp.route('/a/<ad_id>/share', methods=['POST'])
+@login_required
+@limiter.limit("30 per minute")
+def ad_share(ad_id):
+    """Record a SHARE of one ad and return the sharer's reward link.
+
+    Accepts JSON or form data:
+      * ``platform``   – whatsapp / facebook / copy / other (capped per day),
+      * ``source_ref`` – the referral token of the link the visitor came from;
+        when present, the original sharer also earns a viral re-share reward.
+
+    The sharer's own share and the onward re-share are each idempotent per
+    platform/day, so spamming the button cannot mint Gkach.
+    """
+    from app import db
+    from app.models.ad import Ad
+    from app.models.user import User
+    from app.services.ad_reward_service import AdRewardService
+
+    if not getattr(current_user, 'whatsapp', None):
+        return jsonify({'success': False, 'error': 'Kont san WhatsApp'}), 400
+
+    payload = request.get_json(silent=True) or request.form or {}
+    platform = str(payload.get('platform') or 'other').strip().lower()[:20] or 'other'
+    source_ref = payload.get('source_ref') or request.args.get('ref') or None
+
+    ad = Ad.query.filter_by(ad_id=ad_id).first()
+    if not ad or getattr(ad, 'deleted_at', None) is not None:
+        return jsonify({'success': False, 'error': 'Piblisite pa jwenn'}), 404
+
+    # Resolve the owner of the link the visitor arrived through (viral reward).
+    source_whatsapp = None
+    source_id = AdRewardService.read_token(source_ref, ad_id) if source_ref else None
+    if source_id:
+        try:
+            owner = db.session.get(User, int(source_id))
+        except (TypeError, ValueError):
+            owner = None
+        if owner and owner.whatsapp and owner.whatsapp != current_user.whatsapp:
+            source_whatsapp = owner.whatsapp
+
+    result = {'own_rewarded': False, 'reshare_rewarded': False, 'amount': 0}
+    try:
+        result = AdRewardService.track_share(
+            ad_id,
+            current_user.whatsapp,
+            platform=platform,
+            source_referrer_whatsapp=source_whatsapp,
+            actor_ip=_get_client_ip(),
+        )
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('ad_share reward failed ad=%s', ad_id)
+
+    try:
+        share_url = AdRewardService.share_url(ad_id, current_user.id, external=True)
+    except Exception:
+        share_url = url_for('main.view_ad', ad_id=ad_id, _external=True)
+
+    return jsonify({
+        'success': True,
+        'share_url': share_url,
+        'own_rewarded': bool(result.get('own_rewarded')),
+        'reshare_rewarded': bool(result.get('reshare_rewarded')),
+        'amount': int(result.get('amount') or 0),
+        'platform': platform,
+    })
 
 
 @share_bp.route('/b/<batch_id>')

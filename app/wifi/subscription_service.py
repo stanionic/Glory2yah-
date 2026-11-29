@@ -22,7 +22,7 @@ from app.models.gkach_transaction import GkachTransaction
 from app.utils.validators import ValidationError
 from app.wifi.models import (
     WifiSubscription, WifiSubscriptionTransaction, WifiTrial, WifiVendor,
-    VENDOR_ACTIVE,
+    VENDOR_ACTIVE, VENDOR_PENDING,
 )
 from app.wifi.policy import get_policy
 from app.wifi.vendor_service import audit, utcnow
@@ -77,7 +77,9 @@ def access_state(vendor, now=None):
     base = {'existing_entitlements_protected': True,
             'effective_until': until.isoformat() if until else None,
             'grace_ends_at': (until + grace).isoformat() if until else None}
-    if vendor.status != VENDOR_ACTIVE:
+    if vendor.status == VENDOR_PENDING:
+        state = 'PENDING'
+    elif vendor.status != VENDOR_ACTIVE:
         state = 'SUSPENDED'
     elif until is None:
         state = 'NO_PLAN'

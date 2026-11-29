@@ -266,6 +266,17 @@ class Config:
     GKACH_CLICKS_REQUIRED = int(os.environ.get('GKACH_CLICKS_REQUIRED') or 100)
     GKACH_MAX_CLICKS_PER_IP = int(os.environ.get('GKACH_MAX_CLICKS_PER_IP') or 3)
     GKACH_MAX_CLICKS_PER_DEVICE = int(os.environ.get('GKACH_MAX_CLICKS_PER_DEVICE') or 1)
+
+    # Per-AD sharing rewards (click / share / purchase). A connected user shares
+    # one ad with a signed referral link and earns each time that ad is clicked,
+    # shared onward, or bought through the link. Batch rewards above stay active.
+    GKACH_AD_CLICK_REWARD = int(os.environ.get('GKACH_AD_CLICK_REWARD') or 1)
+    GKACH_AD_SHARE_REWARD = int(os.environ.get('GKACH_AD_SHARE_REWARD') or 1)
+    GKACH_AD_PURCHASE_REWARD = int(os.environ.get('GKACH_AD_PURCHASE_REWARD') or 10)
+    GKACH_AD_PURCHASE_PCT = int(os.environ.get('GKACH_AD_PURCHASE_PCT') or 5)
+    GKACH_AD_MAX_SHARES_PER_DAY = int(os.environ.get('GKACH_AD_MAX_SHARES_PER_DAY') or 3)
+    GKACH_AD_MAX_RESHARES_PER_DAY = int(os.environ.get('GKACH_AD_MAX_RESHARES_PER_DAY') or 10)
+    GKACH_AD_REFERRAL_TTL_DAYS = int(os.environ.get('GKACH_AD_REFERRAL_TTL_DAYS') or 30)
     AUTO_SLIDE_INTERVAL = 2000
     GKACH_TO_HTG_RATE = 1.2
     GKACH_CASHBACK_PCT = 2

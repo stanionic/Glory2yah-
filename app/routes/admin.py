@@ -718,12 +718,79 @@ def rewards():
 
     entries.sort(key=lambda e: e['unique_clicks'], reverse=True)
 
+    # ── Per-AD sharing rewards (click / share / re-share / purchase) ──────
+    from app.models.ad_reward_event import AdRewardEvent
+    ad_entries = []
+    try:
+        ad_rows = (
+            db.session.query(
+                AdRewardEvent.ad_id,
+                AdRewardEvent.referrer_whatsapp,
+                AdRewardEvent.event_type,
+                func.count(AdRewardEvent.id),
+                func.sum(AdRewardEvent.amount),
+            )
+            .group_by(
+                AdRewardEvent.ad_id,
+                AdRewardEvent.referrer_whatsapp,
+                AdRewardEvent.event_type,
+            )
+            .all()
+        )
+        ad_stats = {}
+        for ad_id, ref, event_type, count, amount in ad_rows:
+            entry = ad_stats.setdefault((ad_id, ref), {
+                'ad_id': ad_id, 'referrer_whatsapp': ref,
+                'click': 0, 'share': 0, 'reshare': 0, 'purchase': 0,
+                'earned': 0, 'pending': 0,
+            })
+            if event_type in ('click', 'share', 'reshare', 'purchase'):
+                entry[event_type] = int(count or 0)
+            entry['earned'] += int(amount or 0)
+
+        pending_rows = (
+            db.session.query(
+                AdRewardEvent.ad_id,
+                AdRewardEvent.referrer_whatsapp,
+                func.sum(AdRewardEvent.amount),
+            )
+            .filter(AdRewardEvent.status == 'pending')
+            .group_by(AdRewardEvent.ad_id, AdRewardEvent.referrer_whatsapp)
+            .all()
+        )
+        for ad_id, ref, amount in pending_rows:
+            entry = ad_stats.get((ad_id, ref))
+            if entry:
+                entry['pending'] = int(amount or 0)
+
+        ad_ids = {k[0] for k in ad_stats}
+        ad_titles = {
+            a.ad_id: a.title
+            for a in Ad.query.filter(Ad.ad_id.in_(ad_ids)).all()
+        } if ad_ids else {}
+        ad_refs = {k[1] for k in ad_stats}
+        ad_users = {
+            u.whatsapp: u
+            for u in User.query.filter(User.whatsapp.in_(ad_refs)).all()
+        } if ad_refs else {}
+        for (ad_id, ref), entry in ad_stats.items():
+            entry['title'] = ad_titles.get(ad_id) or ad_id
+            owner = ad_users.get(ref)
+            entry['pseudo'] = (owner.pseudo if owner else None) or ref
+            ad_entries.append(entry)
+        ad_entries.sort(key=lambda e: e['earned'], reverse=True)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('admin per-AD reward stats failed')
+        ad_entries = []
+
     # Load currently blocked IPs (managed by the admin)
     blocked_ips = GkachService.get_blocked_ips()
 
     return render_template(
         'admin_rewards.html',
         entries=entries,
+        ad_entries=ad_entries,
         required=required,
         reward=reward,
         blocked_ips=blocked_ips,

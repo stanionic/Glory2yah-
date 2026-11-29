@@ -1,9 +1,10 @@
 """Vendor-facing and Super Admin routes of the UWZ module."""
+from functools import wraps
+
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
 
-from app import db
-from app.utils.security import admin_required
+from app import db, limiter
 from app.wifi import gateway_service as gs
 from app.wifi import purchase_service as psv
 from app.wifi import voucher_service as vsv
@@ -21,6 +22,23 @@ wifi_bp = Blueprint('wifi', __name__, url_prefix='/wifi')
 
 def _payload():
     return request.get_json(silent=True) or request.form
+
+
+def _wifi_admin_required(f):
+    """JSON admin gate.
+
+    ``app.utils.security.admin_required`` redirects (302) to the login page,
+    which an API/XHR client renders as an HTML page. These ``/wifi/admin/*``
+    routes answer with 401/403 JSON instead.
+    """
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return jsonify(error='authentication required'), 401
+        if not current_user.is_admin:
+            return jsonify(error='admin only'), 403
+        return f(*args, **kwargs)
+    return decorated
 
 
 @wifi_bp.post('/vendor/register')
@@ -56,11 +74,16 @@ def vendor_subscription():
 
 @wifi_bp.post('/vendor/subscription/renew')
 @wifi_vendor_required(allow_inactive=True)
+@limiter.limit('10 per hour')
 def vendor_subscription_renew():
     v = current_vendor()
+    key = request.headers.get('Idempotency-Key')
+    if not key:
+        # A renewal moves money: a retried request without a key would charge twice.
+        return jsonify(error='Idempotency-Key header is required'), 400
     try:
-        out = ss.renew_subscription(v, request.headers.get('Idempotency-Key'),
-                                    ip=request.remote_addr, actor_user_id=current_user.id)
+        out = ss.renew_subscription(v, key, ip=request.remote_addr,
+                                    actor_user_id=current_user.id)
     except ss.SubscriptionError as e:
         return jsonify(error=str(e)), e.status_code
     return jsonify(out), (200 if out['replayed'] else 201)
@@ -68,7 +91,7 @@ def vendor_subscription_renew():
 
 # ---------------- Super Admin ----------------
 @wifi_bp.get('/admin/vendors')
-@admin_required
+@_wifi_admin_required
 def admin_vendors():
     status = request.args.get('status')
     q = WifiVendor.query
@@ -91,31 +114,31 @@ def _admin_action(vendor_id, fn, *args):
 
 
 @wifi_bp.post('/admin/vendors/<int:vendor_id>/activate')
-@admin_required
+@_wifi_admin_required
 def admin_activate(vendor_id):
     return _admin_action(vendor_id, vs.activate_vendor)
 
 
 @wifi_bp.post('/admin/vendors/<int:vendor_id>/suspend')
-@admin_required
+@_wifi_admin_required
 def admin_suspend(vendor_id):
     return _admin_action(vendor_id, vs.suspend_vendor, _payload().get('reason'))
 
 
 @wifi_bp.post('/admin/vendors/<int:vendor_id>/reject')
-@admin_required
+@_wifi_admin_required
 def admin_reject(vendor_id):
     return _admin_action(vendor_id, vs.reject_vendor, _payload().get('reason'))
 
 
 @wifi_bp.get('/admin/policy')
-@admin_required
+@_wifi_admin_required
 def admin_policy_get():
     return jsonify({k: get_policy(k) for k in DEFAULTS})
 
 
 @wifi_bp.post('/admin/policy')
-@admin_required
+@_wifi_admin_required
 def admin_policy_set():
     out = {}
     try:
@@ -131,7 +154,7 @@ def admin_policy_set():
 
 
 @wifi_bp.get('/admin/audit')
-@admin_required
+@_wifi_admin_required
 def admin_audit():
     rows = WifiAuditLog.query.order_by(WifiAuditLog.id.desc()).limit(200)
     return jsonify(logs=[{'at': r.created_at.isoformat(), 'vendor_id': r.vendor_id,
@@ -140,7 +163,7 @@ def admin_audit():
 
 
 @wifi_bp.get('/admin/vendors/<int:vendor_id>/subscription-history')
-@admin_required
+@_wifi_admin_required
 def admin_subscription_history(vendor_id):
     v = db.session.get(WifiVendor, vendor_id)
     if v is None:
@@ -150,7 +173,7 @@ def admin_subscription_history(vendor_id):
 
 
 @wifi_bp.get('/admin/subscriptions')
-@admin_required
+@_wifi_admin_required
 def admin_subscriptions():
     want = request.args.get('state')
     out = []
@@ -163,7 +186,7 @@ def admin_subscriptions():
 
 
 @wifi_bp.post('/admin/jobs/trial-warnings')
-@admin_required
+@_wifi_admin_required
 def admin_trial_warnings():
     return jsonify(warned=ss.send_trial_warnings())
 
@@ -177,6 +200,7 @@ def _gw_dict(gw):
 
 @wifi_bp.post('/vendor/gateways/enrollment-tokens')
 @wifi_vendor_required()
+@limiter.limit('20 per hour')
 def vendor_gateway_token():
     v = current_vendor()
     try:
@@ -207,7 +231,7 @@ def vendor_gateway_revoke(gateway_id):
 
 
 @wifi_bp.get('/admin/gateways')
-@admin_required
+@_wifi_admin_required
 def admin_gateways():
     rows = WifiGateway.query.order_by(WifiGateway.id.desc()).limit(500)
     return jsonify(gateways=[dict(_gw_dict(g_), vendor_id=g_.vendor_id,
@@ -217,7 +241,7 @@ def admin_gateways():
 
 
 @wifi_bp.post('/admin/gateways/<int:gateway_id>/<action>')
-@admin_required
+@_wifi_admin_required
 def admin_gateway_action(gateway_id, action):
     target = {'suspend': GATEWAY_SUSPENDED, 'reactivate': GATEWAY_ENROLLED,
               'revoke': GATEWAY_REVOKED}.get(action)
@@ -251,7 +275,7 @@ def vendor_routers():
 
 
 @wifi_bp.get('/admin/routers')
-@admin_required
+@_wifi_admin_required
 def admin_routers():
     rows = WifiRouter.query.order_by(WifiRouter.id.desc()).limit(500)
     return jsonify(routers=[dict(_router_dict(r), vendor_id=r.vendor_id) for r in rows])
@@ -305,6 +329,7 @@ def vendor_portal_update():
 
 @wifi_bp.post('/vendor/vouchers/generate')
 @wifi_vendor_required()
+@limiter.limit('60 per hour')
 def vendor_voucher_generate():
     v, data = current_vendor(), _payload() or {}
     pkg = get_owned(WifiPackage, data.get('package_id'), v.id) if isinstance(
@@ -369,6 +394,7 @@ def _purchase_response(p, replayed):
 
 @wifi_bp.post('/customer/purchase')
 @login_required
+@limiter.limit('60 per hour')
 def customer_purchase():
     data = _payload() or {}
     key = request.headers.get('Idempotency-Key') or data.get('idempotency_key')
@@ -408,7 +434,7 @@ def vendor_payments():
 
 
 @wifi_bp.post('/admin/jobs/refund-expired-purchases')
-@admin_required
+@_wifi_admin_required
 def admin_refund_expired():
     return jsonify(refunded=psv.refund_expired_purchases())
 
@@ -449,6 +475,7 @@ def _buy_headers(resp):
 
 @wifi_bp.route('/buy', methods=['GET', 'POST'])
 @login_required
+@limiter.limit('60 per hour', methods=['POST'])
 def buy_page():
     """Confirm-and-pay page the customer reaches from the gateway portal. The
     customer's password is typed on Glory2YahPub only; the vendor never sees it."""
@@ -462,8 +489,9 @@ def buy_page():
     except ValueError:
         pkg_id = None
     gw = WifiGateway.query.filter_by(gateway_uid=gw_uid).first()
-    pkg = WifiPackage.query.filter_by(id=pkg_id, vendor_id=gw.vendor_id, is_active=True).first() \
-        if gw and pkg_id else None
+    pkg = (WifiPackage.query.filter_by(id=pkg_id, vendor_id=gw.vendor_id, is_active=True)
+           .filter(WifiPackage.price_gkach > 0).first()
+           if gw and pkg_id else None)
     if gw is None or pkg is None:
         return _buy_headers(make_response(render_template_string(
             _BUY_PAGE, css=_BUY_CSS, error='Fòfè sa a pa disponib.', pkg=None), 404))

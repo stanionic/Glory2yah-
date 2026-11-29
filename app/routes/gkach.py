@@ -84,8 +84,91 @@ def rewards_dashboard():
         })
 
     gkach_balance = GkachService.get_balance(whatsapp)
-    recent_txns = GkachService.get_transactions(whatsapp, limit=20)
-    # get_transactions() returns dicts whose 'created_at' is an ISO *string*
+
+    # ── Per-AD sharing rewards (click / share / re-share / purchase) ──────
+    from app.models.ad_reward_event import AdRewardEvent
+    from app.services.ad_reward_service import AdRewardService
+    ad_stats = {}
+    try:
+        ad_rows = (
+            db.session.query(
+                AdRewardEvent.ad_id,
+                AdRewardEvent.event_type,
+                _sa_fn.count(AdRewardEvent.id),
+                _sa_fn.sum(AdRewardEvent.amount),
+            )
+            .filter(AdRewardEvent.referrer_whatsapp == whatsapp)
+            .group_by(AdRewardEvent.ad_id, AdRewardEvent.event_type)
+            .all()
+        )
+        for ad_id, event_type, count, amount in ad_rows:
+            entry = ad_stats.setdefault(ad_id, {
+                'ad_id': ad_id, 'click': 0, 'share': 0, 'reshare': 0,
+                'purchase': 0, 'earned': 0, 'pending': 0,
+            })
+            if event_type in ('click', 'share', 'reshare', 'purchase'):
+                entry[event_type] = int(count or 0)
+            entry['earned'] += int(amount or 0)
+
+        pending_rows = (
+            db.session.query(AdRewardEvent.ad_id, _sa_fn.sum(AdRewardEvent.amount))
+            .filter_by(referrer_whatsapp=whatsapp, status='pending')
+            .group_by(AdRewardEvent.ad_id)
+            .all()
+        )
+        for ad_id, amount in pending_rows:
+            if ad_id in ad_stats:
+                ad_stats[ad_id]['pending'] = int(amount or 0)
+
+        ad_titles = {
+            a.ad_id: a.title for a in Ad.query.filter(
+                Ad.ad_id.in_(list(ad_stats.keys()))).all()
+        } if ad_stats else {}
+        per_ad_rewards = sorted(
+            ad_stats.values(), key=lambda e: e['earned'], reverse=True)
+        for entry in per_ad_rewards:
+            entry['title'] = ad_titles.get(entry['ad_id']) or entry['ad_id']
+            try:
+                entry['share_url'] = AdRewardService.share_url(
+                    entry['ad_id'], current_user.id, external=True)
+            except Exception:
+                entry['share_url'] = url_for(
+                    'main.view_ad', ad_id=entry['ad_id'], _external=True)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('per-AD reward stats failed user=%s', whatsapp)
+        per_ad_rewards = []
+
+    # The user's own approved ads, ready to share with a signed link.
+    own_ads_share = []
+    try:
+        own_ads = (
+            Ad.query
+            .filter(Ad.user_whatsapp == whatsapp,
+                    Ad.admin_status == 'approved',
+                    Ad.deleted_at.is_(None))
+            .order_by(Ad.created_at.desc())
+            .limit(20)
+            .all()
+        )
+        for ad_row in own_ads:
+            try:
+                link = AdRewardService.share_url(
+                    ad_row.ad_id, current_user.id, external=True)
+            except Exception:
+                link = url_for('main.view_ad', ad_id=ad_row.ad_id, _external=True)
+            own_ads_share.append({'ad': ad_row, 'share_url': link})
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('own ads share list failed user=%s', whatsapp)
+        own_ads_share = []
+
+    ad_click_reward = int(current_app.config.get('GKACH_AD_CLICK_REWARD', 1) or 0)
+    ad_share_reward = int(current_app.config.get('GKACH_AD_SHARE_REWARD', 1) or 0)
+    ad_purchase_reward = int(current_app.config.get('GKACH_AD_PURCHASE_REWARD', 10) or 0)
+    ad_purchase_pct = int(current_app.config.get('GKACH_AD_PURCHASE_PCT', 5) or 0)
+
+    recent_txns = GkachService.get_transactions(whatsapp, limit=20)    # get_transactions() returns dicts whose 'created_at' is an ISO *string*
     # (see GkachTransaction.to_dict). The template used to call .strftime() on
     # it, which raised UndefinedError ('str' has no 'strftime') and 500'd the
     # page for ANY user with transactions. Pre-format into 'created_at_str' so
@@ -119,6 +202,12 @@ def rewards_dashboard():
         required_clicks=required_clicks,
         reward_amount=reward_amount,
         recent_txns=recent_txns,
+        per_ad_rewards=per_ad_rewards,
+        own_ads_share=own_ads_share,
+        ad_click_reward=ad_click_reward,
+        ad_share_reward=ad_share_reward,
+        ad_purchase_reward=ad_purchase_reward,
+        ad_purchase_pct=ad_purchase_pct,
     )
 
 

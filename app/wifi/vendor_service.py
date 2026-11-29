@@ -24,13 +24,31 @@ def utcnow():
 
 
 def identity_hash(whatsapp):
-    """Stable anti-abuse fingerprint, survives account deletion/re-creation."""
+    """Stable anti-abuse fingerprint, survives account deletion/re-creation.
+
+    The pepper is persisted in the database (not read from SECRET_KEY on every
+    call), so rotating SECRET_KEY no longer resets every prior trial.
+    """
     digits = re.sub(r'\D', '', whatsapp or '')
     if not digits:
         raise VendorError('A WhatsApp number is required to start a trial')
-    key = current_app.config['SECRET_KEY']
-    key = key.encode() if isinstance(key, str) else key
+    key = _trial_pepper()
     return hmac.new(key, b'uwz-trial:' + digits.encode(), hashlib.sha256).hexdigest()
+
+
+_PEPPER_KEY = 'trial_identity_pepper'
+
+
+def _trial_pepper():
+    from app.wifi.models import WifiSetting
+    row = WifiSetting.query.filter_by(key=_PEPPER_KEY).first()
+    if row is None:
+        secret = current_app.config['SECRET_KEY']
+        secret = secret.decode() if isinstance(secret, bytes) else str(secret)
+        row = WifiSetting(key=_PEPPER_KEY, value=secret[:255])
+        db.session.add(row)
+        db.session.flush()
+    return row.value.encode()
 
 
 def audit(action, vendor_id=None, actor_user_id=None, detail=None, ip=None):
@@ -100,6 +118,9 @@ def _start_trial(vendor):
 
 
 def suspend_vendor(vendor, reason, actor_user_id=None, ip=None):
+    if vendor.status == VENDOR_REJECTED:
+        # Otherwise: reject -> suspend -> activate would silently undo a rejection.
+        raise VendorError('Rejected vendors cannot be suspended; reactivation is blocked')
     vendor.status = VENDOR_SUSPENDED
     vendor.suspended_reason = (reason or '')[:255] or None
     audit('vendor.suspended', vendor.id, actor_user_id, reason, ip)

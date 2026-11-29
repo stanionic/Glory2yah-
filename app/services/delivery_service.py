@@ -81,6 +81,30 @@ class DeliveryService:
                     continue
                 db.session.add(di)
 
+        # Queue PENDING per-AD purchase rewards for whoever shared the ad with
+        # this buyer. Nothing is credited yet: the reward settles only when the
+        # delivery is completed. A savepoint means a reward failure can never
+        # block the checkout.
+        try:
+            from app.services.ad_reward_service import AdRewardService
+            reward_items = []
+            for item in cart_items or []:
+                if isinstance(item, dict):
+                    reward_items.append(item)
+                elif hasattr(item, 'product_id'):
+                    reward_items.append({
+                        'ad_id': item.product_id,
+                        'quantity': getattr(item, 'quantity', 1),
+                        'price_gkach': 0,
+                    })
+            if reward_items:
+                with db.session.begin_nested():
+                    AdRewardService.queue_purchase_rewards(
+                        delivery_id, buyer_whatsapp, reward_items)
+        except Exception:
+            logger.exception(
+                'queue purchase rewards failed delivery=%s', delivery_id)
+
         if commit:
             db.session.commit()
         else:
@@ -285,6 +309,7 @@ class DeliveryService:
 
         grand_total = (delivery.total_price or 0) + (delivery.delivery_cost or 0)
         seller = delivery.seller_whatsapp
+        settled_rewards = []
         try:
             if not DeliveryService._transition(
                     delivery_id, ('awaiting_delivery',), 'completed', delivered_at=db.func.now()):
@@ -298,6 +323,17 @@ class DeliveryService:
                     'sale',
                     _commit=False
                 )
+            # Credit the sharer's PENDING purchase reward in the same atomic
+            # transaction. A savepoint keeps a reward bug from blocking payout.
+            try:
+                from app.services.ad_reward_service import AdRewardService
+                with db.session.begin_nested():
+                    settled_rewards = AdRewardService.settle_delivery_rewards(
+                        delivery_id)
+            except Exception:
+                settled_rewards = []
+                logger.exception(
+                    'settle purchase rewards failed delivery=%s', delivery_id)
             db.session.commit()
         except ValidationError:
             db.session.rollback()
@@ -308,6 +344,21 @@ class DeliveryService:
             raise ValidationError("Erè nan finalize peman. Eseye ankò.")
 
         DeliveryService._after_money_commit(seller)
+        # Only AFTER the commit: invalidate caches and tell each sharer in real
+        # time that their shared ad produced a sale.
+        if settled_rewards:
+            try:
+                from app.services.ad_reward_service import AdRewardService
+                for item in settled_rewards:
+                    try:
+                        GkachService._invalidate_balance_cache(
+                            item.get('referrer_whatsapp'))
+                    except Exception:
+                        pass
+                AdRewardService.notify_purchase_rewards(settled_rewards)
+            except Exception:
+                logger.exception(
+                    'notify purchase rewards failed delivery=%s', delivery_id)
         db.session.expire_all()
         return DeliveryService.get_delivery(delivery_id)
 
@@ -353,6 +404,15 @@ class DeliveryService:
                     'refund',
                     _commit=False
                 )
+            # Void any PENDING per-AD purchase reward: a cancelled order must
+            # never pay the sharer.
+            try:
+                from app.services.ad_reward_service import AdRewardService
+                with db.session.begin_nested():
+                    AdRewardService.cancel_delivery_rewards(delivery_id)
+            except Exception:
+                logger.exception(
+                    'cancel purchase rewards failed delivery=%s', delivery_id)
             db.session.commit()
         except ValidationError:
             db.session.rollback()
