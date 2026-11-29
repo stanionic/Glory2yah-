@@ -9,6 +9,9 @@ class KonferansRoom(BaseModel):
     room_code = db.Column(db.String(10), unique=True, nullable=False)
     room_name = db.Column(db.String(255), nullable=False)
     creator_name = db.Column(db.String(255), nullable=False)
+    # Selected at creation: 'open' (link only) or 'code' (link + access code).
+    # The existing password column stores only the access-code hash.
+    access_mode = db.Column(db.String(16), nullable=False, default='open', server_default='open')
     password = db.Column(db.String(255), nullable=True)
     is_active = db.Column(db.Boolean, default=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)

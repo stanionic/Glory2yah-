@@ -184,11 +184,20 @@
     }
     .konf-invite-row {
         display: flex;
+        flex-wrap: wrap;
+        align-items: center;
         gap: 10px;
         margin-top: 10px;
     }
+    .konf-invite-label {
+        flex: 0 0 76px;
+        color: rgba(255,255,255,0.65);
+        font-size: 0.78rem;
+        font-weight: 600;
+    }
     .konf-invite-row input {
         flex: 1;
+        min-width: 180px;
         padding: 10px 14px;
         border-radius: 10px;
         border: 1px solid #374151;
@@ -1463,15 +1472,29 @@
             <small style="color:rgba(255,255,255,0.55)" id="gkachBalanceLabel">Gkach: <strong>{{ billing_info.owner_balance if billing_info else 0 }}</strong></small>
         </div>
         <div class="konf-invite-row">
+            <span class="konf-invite-label">Lyen sal</span>
             <input type="text" id="inviteLinkInput" value="{{ join_link | e }}" readonly>
-            <button class="konf-mini-btn" id="copyLinkBtn" title="Kopye lyen"><i class="fas fa-link"></i> Lyen</button>
-            <button class="konf-mini-btn success" id="copyCodeBtn" title="Kopye kòd"><i class="fas fa-key"></i> Kòd</button>
+            <button class="konf-mini-btn" id="copyLinkBtn" title="Kopye lyen sal la"><i class="fas fa-link"></i> Lyen</button>
             <a class="konf-mini-btn green" id="whatsappShareBtn" target="_blank" rel="noopener" title="Pataje WhatsApp"><i class="fab fa-whatsapp"></i> WA</a>
         </div>
+        <div class="konf-invite-row">
+            <span class="konf-invite-label">Kòd sal</span>
+            <input type="text" id="inviteRoomCodeInput" value="{{ room.room_code | e }}" readonly>
+            <button class="konf-mini-btn success" id="copyCodeBtn" title="Kopye kòd sal la"><i class="fas fa-key"></i> Kòd sal</button>
+        </div>
+        {% if requires_code %}
+        <div class="konf-invite-row">
+            <span class="konf-invite-label">Kòd aksè</span>
+            <input type="password" id="accessCodeInput" placeholder="Kòd aksè ou te chwazi a" autocomplete="new-password">
+            <button class="konf-mini-btn" id="copyAccessCodeBtn" title="Kopye kòd aksè a"><i class="fas fa-lock"></i> Kòd aksè</button>
+        </div>
+        {% endif %}
         <small style="display:block;margin-top:8px;color:rgba(255,255,255,0.5);font-size:0.75rem">
-            Patisipan yo ka antre ak kòd <code style="color:var(--konf-accent-light);padding:2px 6px;background:rgba(0,0,0,0.3);border-radius:4px">{{ room.room_code }}</code>
-            ou klike sou lyen an.
-            {% if room.password %}<br>⚠️ Sal la gen modpas — patisipan yo dwe konnen li tou.{% endif %}
+            {% if requires_code %}
+            Sal la pwoteje: pataje lyen an <strong>ak kòd aksè a</strong>. Kòd aksè a pa parèt nan lyen an.
+            {% else %}
+            Sal la ouvri: patisipan yo ka antre ak lyen an sèlman. Kòd sal la se yon referans, se pa yon sekrè.
+            {% endif %}
         </small>
     </div>
     {% endif %}
@@ -1996,6 +2019,7 @@
     const roomCode = {{ room.room_code | tojson }};
     const userName = {{ user_name | tojson }};
     const isOwner = {{ is_owner | tojson }};
+    const requiresCode = {{ (requires_code | default(false)) | tojson }};
     const initialJoinLink = {{ (join_link or '') | tojson }};
     const FREE_MINUTES = {{ (free_minutes if free_minutes else 45) }};
     const GKACH_PER_HOUR = {{ (gkach_per_hour if gkach_per_hour else 250) }};
@@ -2910,6 +2934,19 @@
         return mediaData?.url || mediaData?.media_url || '';
     }
 
+    // Media URLs arrive from other participants, so they are untrusted input.
+    // Only allow schemes a browser can fetch safely; anything else (javascript:,
+    // data:text/html, ...) is dropped instead of being injected into the DOM.
+    function safeMediaUrl(url) {
+        const raw = String(url || '').trim();
+        if (!raw) return '';
+        try {
+            const parsed = new URL(raw, window.location.origin);
+            if (['http:', 'https:', 'blob:'].includes(parsed.protocol)) return parsed.href;
+        } catch (e) { /* malformed URL: drop it */ }
+        return '';
+    }
+
     function showMediaShareDialog(mediaData) {
         const mediaUrl = getMediaUrl(mediaData);
         const dialog = document.createElement('div');
@@ -3003,17 +3040,59 @@
             }
         }
 
+        // Build nodes with property assignment (never innerHTML) so a crafted
+        // URL cannot break out of an attribute and run script in this session.
         stage.innerHTML = '';
-        if (mediaData.media_type === 'image') {
-            stage.innerHTML = `<img src="${mediaUrl}" alt="${escapeHtml(mediaData.original_name || 'Medya')}" draggable="false">`;
+        const safeUrl = safeMediaUrl(mediaUrl);
+        const mediaName = mediaData.original_name || 'Medya';
+        if (!safeUrl) {
+            const warn = document.createElement('div');
+            warn.className = 'konf-media-file-link';
+            warn.textContent = 'Medya sa a pa ka afiche (lyen envalid).';
+            stage.appendChild(warn);
+        } else if (mediaData.media_type === 'image') {
+            const img = document.createElement('img');
+            img.src = safeUrl;
+            img.alt = mediaName;
+            img.draggable = false;
+            stage.appendChild(img);
         } else if (mediaData.media_type === 'video') {
-            stage.innerHTML = `<video src="${mediaUrl}" controls autoplay playsinline></video>`;
+            const video = document.createElement('video');
+            video.src = safeUrl;
+            video.controls = true;
+            video.autoplay = true;
+            video.playsInline = true;
+            stage.appendChild(video);
         } else if (mediaData.media_type === 'audio') {
-            stage.innerHTML = `<div class="konf-media-audio-player"><i class="fas fa-music"></i><audio src="${mediaUrl}" controls autoplay></audio><span>${escapeHtml(mediaData.original_name || 'Medya')}</span></div>`;
-        } else if (/\.pdf$/i.test(mediaData.original_name || '')) {
-            stage.innerHTML = `<iframe src="${mediaUrl}" title="${escapeHtml(mediaData.original_name || 'PDF')}"></iframe>`;
+            const wrap = document.createElement('div');
+            wrap.className = 'konf-media-audio-player';
+            const icon = document.createElement('i');
+            icon.className = 'fas fa-music';
+            const audio = document.createElement('audio');
+            audio.src = safeUrl;
+            audio.controls = true;
+            audio.autoplay = true;
+            const label = document.createElement('span');
+            label.textContent = mediaName;
+            wrap.append(icon, audio, label);
+            stage.appendChild(wrap);
+        } else if (/\.pdf$/i.test(mediaName)) {
+            const frame = document.createElement('iframe');
+            frame.src = safeUrl;
+            frame.title = mediaName;
+            stage.appendChild(frame);
         } else {
-            stage.innerHTML = `<div class="konf-media-file-link"><i class="fas fa-file"></i> <a href="${mediaUrl}" target="_blank" rel="noopener">${escapeHtml(mediaData.original_name || 'Medya')}</a></div>`;
+            const wrap = document.createElement('div');
+            wrap.className = 'konf-media-file-link';
+            const icon = document.createElement('i');
+            icon.className = 'fas fa-file';
+            const link = document.createElement('a');
+            link.href = safeUrl;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = mediaName;
+            wrap.append(icon, ' ', link);
+            stage.appendChild(wrap);
         }
 
         viewport.scrollTop = 0;
@@ -4977,17 +5056,24 @@
         }
     }
 
-    async function finishWhatsAppSave(chunks, title) {
+    async function finishWhatsAppSave(sink, title) {
         try {
             await fetch(`/konferans/api/stream/stop/${encodeURIComponent(roomId)}`, {
                 method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': getCSRFToken() }
             });
         } catch (_) {}
-        if (!chunks.length) {
+        // `sink` is the writer returned by makeRecordingSink(), not an array of
+        // chunks: close() flushes the pending OPFS writes, then getBlob()
+        // returns the finished file (memory sinks return their own Blob).
+        let blob = null;
+        try {
+            if (sink && typeof sink.close === 'function') await sink.close();
+            if (sink && typeof sink.getBlob === 'function') blob = await sink.getBlob();
+        } catch (_) { blob = null; }
+        if (!blob || !blob.size) {
             showToast('<i class="fas fa-exclamation-circle"></i> Pa gen odio anrejistre.', 'error', 4000);
             return;
         }
-        const blob = new Blob(chunks, { type: 'audio/webm' });
         const fd = new FormData();
         const fname = `wa_audio_${roomCode}_${Date.now()}.webm`;
         fd.append('recording', blob, fname);
@@ -5230,17 +5316,50 @@
         if (copyCode) {
             copyCode.addEventListener('click', async (ev) => {
                 ev.preventDefault();
-                try { await navigator.clipboard.writeText(roomCode); showToast(`<i class="fas fa-key"></i> Kòd <strong>${roomCode}</strong> kopye!`, 'success', 2500); }
+                try { await navigator.clipboard.writeText(roomCode); showToast(`<i class="fas fa-key"></i> Kòd sal <strong>${roomCode}</strong> kopye!`, 'success', 2500); }
                 catch(_){ prompt('Kòd sal la:', roomCode); }
             });
         }
-        // Build WhatsApp share and update href async (so dynamic text uses current host)
+        const accessCodeInput = document.getElementById('accessCodeInput');
+        if (accessCodeInput) {
+            try {
+                const savedCode = sessionStorage.getItem(`konferans:access-code:${roomId}`);
+                if (savedCode) accessCodeInput.value = savedCode;
+            } catch (_) {}
+
+            const copyAccessCode = document.getElementById('copyAccessCodeBtn');
+            if (copyAccessCode) {
+                copyAccessCode.addEventListener('click', async (ev) => {
+                    ev.preventDefault();
+                    const code = (accessCodeInput.value || '').trim();
+                    if (!code) {
+                        alert('Tape kòd aksè ou te chwazi lè w te kreye sal la.');
+                        accessCodeInput.focus();
+                        return;
+                    }
+                    try { await navigator.clipboard.writeText(code); showToast('<i class="fas fa-lock"></i> Kòd aksè a kopye!', 'success', 2500); }
+                    catch(_){ prompt('Kopye kòd aksè a:', code); }
+                });
+            }
+        }
+
+        // Build WhatsApp share without ever placing the access code in the room URL.
         const waBtn = document.getElementById('whatsappShareBtn');
         if (waBtn) {
             const jinjaRoomName = {{ room.room_name | tojson }};
             const link = (document.getElementById('inviteLinkInput') || {}).value || window.location.href;
-            const text = `Renwete m nan Konferans Glory2Yah "${jinjaRoomName.replace(/"/g, '')}" — Kòd: ${roomCode} — Lyen: ${link}`;
-            waBtn.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+            const updateWhatsAppShare = () => {
+                const accessCode = accessCodeInput ? (accessCodeInput.value || '').trim() : '';
+                const accessText = requiresCode
+                    ? (accessCode ? `Kòd aksè: ${accessCode}` : 'Yon kòd aksè obligatwa — mande pwopriyetè a')
+                    : 'Antre ak lyen an sèlman';
+                const text = `Renwete m nan Konferans Glory2Yah "${jinjaRoomName.replace(/"/g, '')}" — Kòd sal: ${roomCode} — Lyen: ${link} — ${accessText}`;
+                waBtn.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+            };
+            updateWhatsAppShare();
+            if (accessCodeInput) {
+                accessCodeInput.addEventListener('input', updateWhatsAppShare);
+            }
         }
     }
     setupCopyShare();
@@ -5257,6 +5376,15 @@
     let planEntitled = billingGate ? !!billingGate.entitled : true;
     let planDaysLeft = billingGate ? (billingGate.days_remaining || 0) : 0;
     let selectedMonths = 1;
+    // One payment intent = one idempotency key. The key is minted when the
+    // owner opens the billing modal (or changes the plan) and reused by every
+    // retry of that intent, so a double-click hits the server's replay guard
+    // instead of charging a second time.
+    let payIntentKey = null;
+    function newPayIntent() {
+        payIntentKey = `konf-${roomId}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        return payIntentKey;
+    }
 
     function pad(n) { return String(n).padStart(2, '0'); }
     function fmtTime(totalSec) {
@@ -5328,6 +5456,7 @@
         if (!backdrop) return;
         // Don't reopen if already shown unless force
         if (backdrop.classList.contains('show') && kind === 'warn') return;
+        if (!backdrop.classList.contains('show')) newPayIntent();
         const icon = document.getElementById('billingModalIcon');
         if (icon) {
             icon.classList.remove('warn', 'danger', 'success');
@@ -5380,15 +5509,15 @@
                     'Accept': 'application/json',
                     'X-CSRFToken': getCSRFToken()
                 },
-                // One key per click: a retry or double-click can never charge twice.
                 body: JSON.stringify({
                     room_id: roomId,
                     months: selectedMonths,
-                    idempotency_key: `konf-${roomId}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+                    idempotency_key: payIntentKey || newPayIntent()
                 })
             });
             const j = await r.json().catch(() => ({}));
             if (r.ok && j && j.success) {
+                payIntentKey = null;   // next purchase is a new intent
                 planEntitled = true;
                 planDaysLeft = j.days_remaining || 30 * (j.months || selectedMonths);
                 const lab = document.getElementById('gkachBalanceLabel');
@@ -5468,6 +5597,7 @@
     document.querySelectorAll('#billingMonthChips .konf-month-chip').forEach(chip => {
         chip.addEventListener('click', () => {
             selectedMonths = parseInt(chip.dataset.months, 10) || 1;
+            newPayIntent();   // different amount = different payment intent
             refreshPlanTotals();
         });
     });

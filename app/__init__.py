@@ -40,6 +40,33 @@ def _safe_log_text(value):
         return text.encode('ascii', 'replace').decode('ascii')
 
 
+def _migrate_konferans_access_mode(engine):
+    """Add room access modes, preserving legacy password-protected rooms.
+
+    Returns True only when the column is first added. The ALTER and legacy
+    backfill share one transaction so a failed backfill cannot leave protected
+    rooms temporarily marked as open.
+    """
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy import text as sa_text
+
+    inspector = sa_inspect(engine)
+    if not inspector.has_table('konferans_rooms'):
+        return False
+    columns = {column['name'] for column in inspector.get_columns('konferans_rooms')}
+    if 'access_mode' in columns:
+        return False
+
+    with engine.begin() as connection:
+        connection.execute(sa_text(
+            "ALTER TABLE konferans_rooms ADD COLUMN access_mode VARCHAR(16) DEFAULT 'open'"
+        ))
+        connection.execute(sa_text(
+            "UPDATE konferans_rooms SET access_mode = 'code' WHERE password IS NOT NULL"
+        ))
+    return True
+
+
 def create_app(config_name=None):
     """Application factory pattern"""
     
@@ -957,6 +984,21 @@ def create_app(config_name=None):
         except Exception as _as_exc:
             db.session.rollback()
             app.logger.warning(f'ADMIN SETTINGS MIGRATION: skipped: {_as_exc}')
+
+        # =====================================================================
+        # KONFERANS ACCESS MODE MIGRATION (idempotent): new rooms are open by
+        # default; legacy rows with a password remain protected by an access code.
+        # =====================================================================
+        try:
+            if _migrate_konferans_access_mode(db.engine):
+                app.logger.info(
+                    'KONFERANS ACCESS MODE MIGRATION: added konferans_rooms.access_mode'
+                )
+        except Exception as _access_mode_e:
+            db.session.rollback()
+            app.logger.warning(
+                f'KONFERANS ACCESS MODE MIGRATION: skipped: {_access_mode_e}'
+            )
 
         # =====================================================================
         # KONFERANS → E-LEARNING MIGRATION (idempotent): extend konferans_rooms

@@ -141,10 +141,14 @@ def pay_months(user, months, idempotency_key, room_id=None):
     amount = price * months
 
     try:
+        # _commit=False: the debit, the subscription extension and the payment
+        # row must land in ONE transaction (see the commit below). Committing
+        # here would charge the owner even when the later commit fails.
         GkachService.deduct_balance(
             whatsapp, amount,
             f'KONFERANS abònman: {months} mwa x {price} Gkach',
             'konferans_subscription',
+            _commit=False,
         )
     except ValidationError as ve:
         db.session.rollback()
@@ -178,6 +182,12 @@ def pay_months(user, months, idempotency_key, room_id=None):
     db.session.add(payment)
     try:
         db.session.commit()
+        # The debit was committed with _commit=False, so the cached balance
+        # must be invalidated only once the whole transaction succeeded.
+        try:
+            GkachService._invalidate_balance_cache(whatsapp)
+        except Exception:
+            pass
     except Exception as e:
         # Unique-constraint race on idempotency_key: the other request already
         # paid, so roll back this duplicate and report the winner's result.

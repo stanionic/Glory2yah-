@@ -1,7 +1,7 @@
 from flask import Blueprint, render_template, request, jsonify, session, send_from_directory, current_app, url_for, redirect
 from flask_socketio import emit, join_room, leave_room
 from flask_login import login_required, current_user
-from app import db
+from app import db, limiter
 from app.models import (
     KonferansRoom, KonferansRecording, KonferansStreamSession,
     KonferansPlatformConnection, User,
@@ -420,6 +420,19 @@ def _room_owner(room):
     )
 
 
+def _room_access_mode(room):
+    """Return a valid access mode, including unmigrated legacy rows."""
+    mode = getattr(room, 'access_mode', None)
+    if mode in ('open', 'code'):
+        return mode
+    return 'code' if getattr(room, 'password', None) else 'open'
+
+
+def _room_requires_code(room):
+    """Whether entry needs the separate access code (fails closed if missing)."""
+    return _room_access_mode(room) == 'code'
+
+
 def _room_owner_user(room):
     """The User row of the room's owner (socket handlers may run for anyone)."""
     try:
@@ -723,11 +736,11 @@ def register_socketio_handlers(socketio):
             is_super_admin = False
         can_bypass = is_owner_call or is_super_admin
 
-        # --- PASSWORD GATE (owner + admin bypass; flag set by the /room page) ---
-        if room.password and not can_bypass:
+        # --- ACCESS-CODE GATE (owner + admin bypass; flag set by /room) ---
+        if _room_requires_code(room) and not can_bypass:
             if not session.get(f'konf_pw_ok_{room.room_id}'):
                 emit('join_error', {
-                    'message': 'Sal sa pwoteje ak yon modpas. Tanpri antre atravè paj sal la.'
+                    'message': 'Sal sa pwoteje ak yon kòd aksè. Tanpri antre atravè paj sal la.'
                 }, room=request.sid)
                 return
 
@@ -2262,12 +2275,15 @@ def create_room():
             data = request.form
 
         room_name = (data.get('room_name') or '').strip()
+        access_mode = str(data.get('access_mode') or 'open').strip().lower()
         password = (data.get('password') or '').strip()
 
         if not room_name:
             return jsonify({'success': False, 'error': 'Non sal la obligatwa.'}), 400
         if len(room_name) > 100:
             return jsonify({'success': False, 'error': 'Non sal la twò long (max 100 karaktè).'}), 400
+        if access_mode not in ('open', 'code'):
+            return jsonify({'success': False, 'error': 'Mòd aksè sal la pa valab.'}), 400
 
         creator_name = (current_user.name or current_user.pseudo or f"User{current_user.id}").strip()[:100]
         creator_whatsapp = getattr(current_user, 'whatsapp', None)
@@ -2276,9 +2292,11 @@ def create_room():
         room_code = generate_room_code()
 
         hashed_password = None
-        if password:
+        if access_mode == 'code':
+            if len(password) < 6:
+                return jsonify({'success': False, 'error': 'Kòd aksè la oblije gen omwen 6 karaktè.'}), 400
             if len(password) > 128:
-                return jsonify({'success': False, 'error': 'Modpas la twò long.'}), 400
+                return jsonify({'success': False, 'error': 'Kòd aksè la twò long (max 128 karaktè).'}), 400
             hashed_password = generate_password_hash(password)
 
         new_room = KonferansRoom(
@@ -2286,6 +2304,7 @@ def create_room():
             room_code=room_code,
             room_name=room_name,
             creator_name=creator_name,
+            access_mode=access_mode,
             password=hashed_password,
             user_id=current_user.id,
             creator_whatsapp=creator_whatsapp,
@@ -2319,6 +2338,8 @@ def create_room():
             'success': True,
             'room_code': room_code,
             'room_id': room_id,
+            'access_mode': access_mode,
+            'requires_code': access_mode == 'code',
             'redirect': f'/konferans/room/{room_code}?user_name={urllib.parse.quote(creator_name)}',
             'message': f'Sal {room_name} kreye avèk siksè!',
             'join_link': join_link,
@@ -2336,6 +2357,7 @@ def create_room():
         return jsonify({'success': False, 'error': 'Erè nan kreasyon sal la.'}), 500
 
 @konferans_bp.route('/join_room', methods=['POST'])
+@limiter.limit('10 per minute', methods=['POST'])
 def join_room_route():
     """Join an existing conference room"""
     try:
@@ -2356,16 +2378,27 @@ def join_room_route():
         if not room:
             return jsonify({'success': False, 'message': 'Sal sa pa egziste oubyen li pa aktif.'}), 404
 
-        if room.password:
-            if not password or not check_password_hash(room.password, password):
-                return jsonify({'success': False, 'message': 'Modpas sa pa kòrèk.'}), 403
-            # Remember the validation so the /room page lets the user straight in
-            session[f'konf_pw_ok_{room.room_id}'] = True
+        can_bypass = _room_owner(room)
+        if not can_bypass:
+            try:
+                can_bypass = bool(current_user.is_authenticated and getattr(current_user, 'is_admin', False))
+            except Exception:
+                can_bypass = False
+
+        requires_code = _room_requires_code(room)
+        pw_key = f'konf_pw_ok_{room.room_id}'
+        if requires_code and not can_bypass and not session.get(pw_key):
+            if not room.password or not password or not check_password_hash(room.password, password):
+                return jsonify({'success': False, 'message': 'Kòd aksè sa pa kòrèk.'}), 403
+            # Remember the validation so the /room page and Socket.IO join agree.
+            session[pw_key] = True
 
         return jsonify({
             'success': True,
             'room_id': room.room_id,
             'room_code': room.room_code,
+            'access_mode': _room_access_mode(room),
+            'requires_code': requires_code,
             'room_name': room.room_name,
             'creator_name': room.creator_name,
             'redirect': f'/konferans/room/{room.room_code}?user_name={urllib.parse.quote(user_name)}',
@@ -2378,7 +2411,7 @@ def join_room_route():
 
 @konferans_bp.route('/check_room/<room_code>')
 def check_room(room_code):
-    """Check if room exists and if it requires password"""
+    """Check room existence and its link/code access requirement."""
     try:
         room_code = room_code.upper()
         room = KonferansRoom.query.filter_by(room_code=room_code, is_active=True).first()
@@ -2386,9 +2419,12 @@ def check_room(room_code):
         if not room:
             return jsonify({'exists': False})
 
+        requires_code = _room_requires_code(room)
         return jsonify({
             'exists': True,
-            'has_password': bool(room.password)
+            'access_mode': _room_access_mode(room),
+            'requires_code': requires_code,
+            'has_password': requires_code,
         })
 
     except Exception as e:
@@ -2396,6 +2432,7 @@ def check_room(room_code):
         return jsonify({'exists': False})
 
 @konferans_bp.route('/room/<room_code>', methods=['GET', 'POST'])
+@limiter.limit('10 per minute', methods=['POST'])
 def room(room_code):
     """Conference room page"""
     try:
@@ -2414,11 +2451,12 @@ def room(room_code):
         # Owner status must come from the authenticated account, never a name.
         is_owner = _room_owner(room)
 
-        # PASSWORD GATE: a room with a password must be proven before the room
+        # ACCESS-CODE GATE: protected rooms must be proven before the room
         # page is served (owner + admin bypass). The session flag is what the
-        # Socket.IO 'join' handler also checks — direct links can no longer
-        # bypass the password.
-        if room.password and not is_owner:
+        # Socket.IO 'join' handler also checks — direct links cannot bypass it.
+        requires_code = _room_requires_code(room)
+        access_mode = _room_access_mode(room)
+        if requires_code and not is_owner:
             is_admin = False
             try:
                 is_admin = bool(current_user.is_authenticated and getattr(current_user, 'is_admin', False))
@@ -2430,10 +2468,10 @@ def room(room_code):
                 status = 200
                 if request.method == 'POST':
                     supplied = (request.form.get('password') or '').strip()
-                    if supplied and check_password_hash(room.password, supplied):
+                    if room.password and supplied and check_password_hash(room.password, supplied):
                         session[pw_key] = True
                     else:
-                        error = 'Modpas sa pa kòrèk.'
+                        error = 'Kòd aksè sa pa kòrèk.'
                         status = 403
                 if not session.get(pw_key):
                     return render_template(
@@ -2488,6 +2526,8 @@ def room(room_code):
                              user_name=user_name,
                              is_owner=is_owner,
                              join_link=join_link,
+                             access_mode=access_mode,
+                             requires_code=requires_code,
                              billing_info=billing_info,
                              free_minutes=FREE_MINUTES_DEFAULT,
                              gkach_per_hour=GKACH_PER_HOUR_DEFAULT,
@@ -2601,7 +2641,14 @@ def pay_subscription():
     try:
         data = request.get_json(silent=True) or request.form or {}
         months = data.get('months', 1)
-        idem = (data.get('idempotency_key') or '').strip() or str(uuid.uuid4())
+        idem = (data.get('idempotency_key') or '').strip()
+        if not idem:
+            # Legacy client that sends no key: derive one that stays stable for
+            # a short window, so a double-submit is deduped instead of charging
+            # twice (a random fallback made replay protection useless).
+            window = int(datetime.utcnow().timestamp() // 120)
+            idem = (f'auto-{getattr(current_user, "id", 0)}-'
+                    f'{data.get("room_id") or ""}-{months}-{window}')
         code, payload = konf_sub.pay_months(current_user, months, idem,
                                             room_id=data.get('room_id'))
         return jsonify(payload), code
@@ -2628,7 +2675,9 @@ def charge_gkach_hour(room_id):
         if not _room_owner(room):
             return jsonify({'success': False, 'error': 'Se sèl pwopriyete sal la ki ka peye pou sal la.'}), 403
 
-        idem = str(uuid.uuid4())
+        # Stable for two minutes: a stale tab that retries cannot double-charge.
+        window = int(datetime.utcnow().timestamp() // 120)
+        idem = f'legacy-{getattr(current_user, "id", 0)}-{room_id}-{window}'
         code, payload = konf_sub.pay_months(current_user, 1, idem, room_id=room_id)
         if payload.get('success'):
             # Keep the legacy response shape so stale tabs stay happy.
@@ -2660,17 +2709,29 @@ def get_invite(room_id):
 
         base_url = request.host_url.rstrip('/')
         join_link = f"{base_url}/konferans/room/{room.room_code}"
+        requires_code = _room_requires_code(room)
+        access_instruction = (
+            'Kòd aksè: mande pwopriyetè a' if requires_code else 'Antre ak lyen an sèlman'
+        )
+        share_text = (
+            f'Renwete m nan Konferans Glory2Yah: {room.room_name} | '
+            f'Kòd sal: {room.room_code} | Lyen: {join_link} | {access_instruction}'
+        )
 
         return jsonify({
             'success': True,
             'room_code': room.room_code,
+            'room_link': join_link,
+            'access_mode': _room_access_mode(room),
+            'requires_code': requires_code,
             'room_name': room.room_name,
             'creator_name': room.creator_name,
             'join_link': join_link,
             'invite_code': room.room_code,
-            'whatsapp_share': f"https://wa.me/?text={urllib.parse.quote(f'Renwete m nan Konferans Glory2Yah: {room.room_name} | Kòd: {room.room_code} | Lyen: {join_link}')}",
-            'sms_share': f"sms:?body={urllib.parse.quote(f'Konferans Glory2Yah - {room.room_name} | Kòd: {room.room_code} | {join_link}')}",
-            'has_password': bool(room.password),
+            'share_text': share_text,
+            'whatsapp_share': f"https://wa.me/?text={urllib.parse.quote(share_text)}",
+            'sms_share': f"sms:?body={urllib.parse.quote(share_text)}",
+            'has_password': requires_code,
         })
 
     except Exception as e:

@@ -67,6 +67,63 @@
         background: rgba(42, 63, 143, 0.05);
     }
 
+    .konf-access-options {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .konf-access-option {
+        position: relative;
+        cursor: pointer;
+    }
+
+    .konf-access-option input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .konf-access-option-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        min-height: 74px;
+        padding: 12px;
+        border: 1px solid var(--g2y-border);
+        border-radius: 12px;
+        background: var(--g2y-bg-alt);
+        transition: var(--g2y-transition);
+    }
+
+    .konf-access-option-card i {
+        color: var(--konf-accent-light);
+        margin-top: 2px;
+    }
+
+    .konf-access-option-card strong,
+    .konf-access-option-card small {
+        display: block;
+    }
+
+    .konf-access-option-card small {
+        margin-top: 3px;
+        color: var(--g2y-text-muted);
+        font-size: 0.72rem;
+        line-height: 1.35;
+    }
+
+    .konf-access-option input:checked + .konf-access-option-card {
+        border-color: var(--konf-accent-light);
+        background: rgba(42, 63, 143, 0.12);
+        box-shadow: 0 0 0 1px var(--konf-accent-light);
+    }
+
+    .konf-access-option input:focus-visible + .konf-access-option-card {
+        outline: 2px solid var(--konf-accent-light);
+        outline-offset: 2px;
+    }
+
     .konf-features {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
@@ -104,7 +161,8 @@
     }
 
     @media (max-width: 480px) {
-        .konf-features {
+        .konf-features,
+        .konf-access-options {
             grid-template-columns: 1fr;
         }
     }
@@ -151,11 +209,42 @@
                 </div>
 
                 <div class="konf-form-group">
-                    <label for="create_password">Modpas (Opsyonèl)</label>
+                    <label>Mòd Aksè Sal la</label>
+                    <div class="konf-access-options" role="radiogroup" aria-label="Mòd aksè sal la">
+                        <label class="konf-access-option">
+                            <input type="radio" name="create_access_mode" value="open" checked onchange="toggleCreateAccessMode()">
+                            <span class="konf-access-option-card">
+                                <i class="fas fa-link"></i>
+                                <span>
+                                    <strong>Ouvri ak lyen</strong>
+                                    <small>Nenpòt moun ki gen lyen an ka mande antre.</small>
+                                </span>
+                            </span>
+                        </label>
+                        <label class="konf-access-option">
+                            <input type="radio" name="create_access_mode" value="code" onchange="toggleCreateAccessMode()">
+                            <span class="konf-access-option-card">
+                                <i class="fas fa-lock"></i>
+                                <span>
+                                    <strong>Pwoteje ak kòd aksè</strong>
+                                    <small>Lyen an ak yon kòd sekrè obligatwa.</small>
+                                </span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="konf-form-group" id="create_access_code_group" hidden>
+                    <label for="create_password">Kòd Aksè Sal la</label>
                     <div class="konf-input-icon">
                         <i class="fas fa-lock"></i>
-                        <input type="password" id="create_password" class="form-control" placeholder="Kite vid si w pa vle modpas">
+                        <input type="password" id="create_password" class="form-control"
+                               placeholder="Minimòm 6 karaktè" minlength="6" maxlength="128"
+                               autocomplete="new-password" disabled required>
                     </div>
+                    <small style="color:var(--g2y-text-muted);font-size:0.75rem;margin-top:4px;display:block">
+                        Kòd sa a se yon sekrè. Sèl pwopriyetè sal la ka ba w li.
+                    </small>
                 </div>
 
                 <button class="konf-btn konf-btn-primary" onclick="createRoom()">
@@ -203,10 +292,10 @@
                 </div>
                 
                 <div class="konf-form-group">
-                    <label for="join_password">Modpas (Si genyen)</label>
+                    <label for="join_password">Kòd Aksè (Si sal la pwoteje)</label>
                     <div class="konf-input-icon">
                         <i class="fas fa-lock"></i>
-                        <input type="password" id="join_password" class="form-control" placeholder="Antre modpas sal la">
+                        <input type="password" id="join_password" class="form-control" placeholder="Antre kòd aksè sal la" autocomplete="off">
                     </div>
                 </div>
                 
@@ -393,9 +482,26 @@
         return data.error || data.message || fallback;
     }
 
+    function toggleCreateAccessMode() {
+        const selected = document.querySelector('input[name="create_access_mode"]:checked');
+        const protectedMode = !!selected && selected.value === 'code';
+        const group = document.getElementById('create_access_code_group');
+        const input = document.getElementById('create_password');
+        if (group) group.hidden = !protectedMode;
+        if (input) {
+            input.disabled = !protectedMode;
+            input.required = protectedMode;
+            if (!protectedMode) input.value = '';
+        }
+    }
+
+    toggleCreateAccessMode();
+
     async function createRoom() {
         const roomName = (document.getElementById('create_room_name')?.value || '').trim();
-        const password = (document.getElementById('create_password')?.value || '');
+        const selectedMode = document.querySelector('input[name="create_access_mode"]:checked');
+        const accessMode = selectedMode ? selectedMode.value : 'open';
+        const password = (document.getElementById('create_password')?.value || '').trim();
         const _anonBlock = document.getElementById('create_room_anon_warn');
         if (_anonBlock) {
             alert('Ou dwe konekte avan ou kapab kreye sal. Klike bouton "Konekte pou Kreye Sal" anwo a.');
@@ -404,6 +510,11 @@
         }
         if (!roomName) {
             alert('Tanpri ranpli non sal la.');
+            return;
+        }
+        if (accessMode === 'code' && (password.length < 6 || password.length > 128)) {
+            alert('Kòd aksè la dwe gen ant 6 ak 128 karaktè.');
+            document.getElementById('create_password')?.focus();
             return;
         }
 
@@ -415,7 +526,7 @@
                     'Accept': 'application/json',
                     'X-CSRFToken': getCSRFToken(),
                 },
-                body: JSON.stringify({ room_name: roomName, password: password })
+                body: JSON.stringify({ room_name: roomName, access_mode: accessMode, password: password })
             });
 
             if (response.status === 401) {
@@ -438,6 +549,12 @@
             }
 
             if (response.ok && data && data.success) {
+                if (data.requires_code && data.room_id) {
+                    // Keep the owner's chosen code available for the share panel
+                    // in this tab only. It is never placed in the URL or returned
+                    // by the server after creation.
+                    try { sessionStorage.setItem(`konferans:access-code:${data.room_id}`, password); } catch (_) {}
+                }
                 if (data.redirect) {
                     window.location.href = data.redirect;
                 } else if (data.room_code) {
