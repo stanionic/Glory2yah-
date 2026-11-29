@@ -17,7 +17,7 @@ import string
 import urllib.parse
 from werkzeug.security import generate_password_hash, check_password_hash, safe_join
 from werkzeug.utils import secure_filename
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import secrets
 
 # Server-side RTMP live-relay gateway (owner browser -> ffmpeg -> platform ingest)
@@ -433,6 +433,69 @@ def _room_requires_code(room):
     return _room_access_mode(room) == 'code'
 
 
+def _room_schedule_state(room, now=None):
+    """Return the persisted room lifecycle using UTC-naive timestamps."""
+    now = now or datetime.utcnow()
+    if getattr(room, 'ended_at', None):
+        return 'ended'
+    if getattr(room, 'started_at', None):
+        return 'live'
+    scheduled_at = getattr(room, 'scheduled_at', None)
+    if scheduled_at:
+        return 'scheduled' if scheduled_at > now else 'ready'
+    return 'live'
+
+
+def _room_is_scheduled(room, now=None):
+    return _room_schedule_state(room, now) == 'scheduled'
+
+
+def _open_scheduled_room_if_due(room, now=None):
+    """Open a due room once and keep billing anchored to its scheduled time."""
+    if getattr(room, 'started_at', None) or not getattr(room, 'scheduled_at', None):
+        return _room_schedule_state(room, now)
+    now = now or datetime.utcnow()
+    if now >= room.scheduled_at:
+        room.started_at = room.scheduled_at
+        db.session.commit()
+    return _room_schedule_state(room, now)
+
+
+def _parse_scheduled_at(value):
+    """Parse ISO-8601 input and normalize it to UTC-naive for the model."""
+    if value in (None, ''):
+        return None
+    if not isinstance(value, str):
+        raise ValueError('invalid scheduled_at')
+    parsed = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _scheduled_at_iso(room):
+    scheduled_at = getattr(room, 'scheduled_at', None)
+    return scheduled_at.isoformat() + 'Z' if scheduled_at else None
+
+
+def _ensure_room_runtime(room_id):
+    """Initialize the in-process runtime state shared by live room handlers."""
+    state = active_rooms.setdefault(room_id, {
+        'participants': [],
+        'is_recording': False,
+        'recording_started_by': None,
+    })
+    state.setdefault('billing', {
+        'gkach_charged_total': 0,
+        'last_reminder_minutes': 0,
+        'free_minutes': FREE_MINUTES_DEFAULT,
+        'gkach_per_hour': GKACH_PER_HOUR_DEFAULT,
+        'credit_bought_minutes': 0,
+        'last_charge_minute': FREE_MINUTES_DEFAULT,
+    })
+    return state
+
+
 def _room_owner_user(room):
     """The User row of the room's owner (socket handlers may run for anyone)."""
     try:
@@ -717,6 +780,14 @@ def register_socketio_handlers(socketio):
             emit('join_error', {'message': 'Sal sa pa egziste oubyen li pa aktif.'}, room=request.sid)
             return
 
+        if _room_is_scheduled(room):
+            emit('join_error', {
+                'message': 'Sal la poko louvri. Li pwograme pou yon dat apre.',
+                'scheduled_at': _scheduled_at_iso(room),
+                'schedule_status': 'scheduled',
+            }, room=request.sid)
+            return
+
         # --- BAN LIST CHECK ---
         if user_name in room_banned.get(room_id, set()):
             emit('join_error', {
@@ -743,6 +814,8 @@ def register_socketio_handlers(socketio):
                     'message': 'Sal sa pwoteje ak yon kòd aksè. Tanpri antre atravè paj sal la.'
                 }, room=request.sid)
                 return
+
+        _open_scheduled_room_if_due(room)
 
         use_waiting = bool(active_rooms.get(room_id, {}).get('waiting_room'))
         room_locked = bool(active_rooms.get(room_id, {}).get('room_locked'))
@@ -2277,6 +2350,13 @@ def create_room():
         room_name = (data.get('room_name') or '').strip()
         access_mode = str(data.get('access_mode') or 'open').strip().lower()
         password = (data.get('password') or '').strip()
+        try:
+            scheduled_at = _parse_scheduled_at(data.get('scheduled_at'))
+        except (TypeError, ValueError):
+            return jsonify({
+                'success': False,
+                'error': 'Dat konferans la pa valab.',
+            }), 400
 
         if not room_name:
             return jsonify({'success': False, 'error': 'Non sal la obligatwa.'}), 400
@@ -2284,6 +2364,11 @@ def create_room():
             return jsonify({'success': False, 'error': 'Non sal la twò long (max 100 karaktè).'}), 400
         if access_mode not in ('open', 'code'):
             return jsonify({'success': False, 'error': 'Mòd aksè sal la pa valab.'}), 400
+        if scheduled_at and scheduled_at <= datetime.utcnow():
+            return jsonify({
+                'success': False,
+                'error': 'Dat konferans la dwe nan lavni.',
+            }), 400
 
         creator_name = (current_user.name or current_user.pseudo or f"User{current_user.id}").strip()[:100]
         creator_whatsapp = getattr(current_user, 'whatsapp', None)
@@ -2309,7 +2394,8 @@ def create_room():
             user_id=current_user.id,
             creator_whatsapp=creator_whatsapp,
             is_active=True,
-            started_at=datetime.utcnow(),
+            scheduled_at=scheduled_at,
+            started_at=None if scheduled_at else datetime.utcnow(),
             room_type='classic',
             max_participants=50,
         )
@@ -2317,19 +2403,7 @@ def create_room():
         db.session.add(new_room)
         db.session.commit()
 
-        active_rooms[room_id] = {
-            'participants': [],
-            'is_recording': False,
-            'recording_started_by': None,
-            'billing': {
-                'gkach_charged_total': 0,
-                'last_reminder_minutes': 0,
-                'free_minutes': FREE_MINUTES_DEFAULT,
-                'gkach_per_hour': GKACH_PER_HOUR_DEFAULT,
-                'credit_bought_minutes': 0,
-                'last_charge_minute': FREE_MINUTES_DEFAULT,
-            }
-        }
+        _ensure_room_runtime(room_id)
 
         base_url = request.host_url.rstrip('/')
         join_link = f"{base_url}/konferans/room/{room_code}?user_name={urllib.parse.quote(creator_name)}"
@@ -2340,6 +2414,8 @@ def create_room():
             'room_id': room_id,
             'access_mode': access_mode,
             'requires_code': access_mode == 'code',
+            'scheduled_at': _scheduled_at_iso(new_room),
+            'schedule_status': 'scheduled' if scheduled_at else 'live',
             'redirect': f'/konferans/room/{room_code}?user_name={urllib.parse.quote(creator_name)}',
             'message': f'Sal {room_name} kreye avèk siksè!',
             'join_link': join_link,
@@ -2355,6 +2431,36 @@ def create_room():
         db.session.rollback()
         print(f"Error creating room: {e}")
         return jsonify({'success': False, 'error': 'Erè nan kreasyon sal la.'}), 500
+
+@konferans_bp.route('/start_room/<room_id>', methods=['POST'])
+@login_required
+def start_room(room_id):
+    """Let the owner open a scheduled conference before its start time."""
+    room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
+    if not room:
+        return render_template(
+            'error.html',
+            error='Sal sa pa egziste oubyen li pa aktif.',
+            error_code=404,
+        ), 404
+    if not _room_owner(room):
+        return render_template(
+            'error.html',
+            error='Se pwopriyetè sal la ki kapab kòmanse li.',
+            error_code=403,
+        ), 403
+
+    if not room.started_at:
+        room.started_at = datetime.utcnow()
+        db.session.commit()
+    _ensure_room_runtime(room.room_id)
+    creator_name = current_user.name or current_user.pseudo or 'Envite'
+    return redirect(url_for(
+        'konferans.room',
+        room_code=room.room_code,
+        user_name=creator_name,
+    ))
+
 
 @konferans_bp.route('/join_room', methods=['POST'])
 @limiter.limit('10 per minute', methods=['POST'])
@@ -2377,6 +2483,13 @@ def join_room_route():
         room = KonferansRoom.query.filter_by(room_code=room_code, is_active=True).first()
         if not room:
             return jsonify({'success': False, 'message': 'Sal sa pa egziste oubyen li pa aktif.'}), 404
+        if _room_is_scheduled(room):
+            return jsonify({
+                'success': False,
+                'message': 'Sal la poko louvri. Li pwograme pou yon dat apre.',
+                'scheduled_at': _scheduled_at_iso(room),
+                'schedule_status': 'scheduled',
+            }), 403
 
         can_bypass = _room_owner(room)
         if not can_bypass:
@@ -2392,6 +2505,8 @@ def join_room_route():
                 return jsonify({'success': False, 'message': 'Kòd aksè sa pa kòrèk.'}), 403
             # Remember the validation so the /room page and Socket.IO join agree.
             session[pw_key] = True
+
+        _open_scheduled_room_if_due(room)
 
         return jsonify({
             'success': True,
@@ -2425,6 +2540,8 @@ def check_room(room_code):
             'access_mode': _room_access_mode(room),
             'requires_code': requires_code,
             'has_password': requires_code,
+            'scheduled_at': _scheduled_at_iso(room),
+            'schedule_status': _room_schedule_state(room),
         })
 
     except Exception as e:
@@ -2480,6 +2597,21 @@ def room(room_code):
                         user_name=user_name,
                         error=error,
                     ), status
+
+        schedule_state = _room_schedule_state(room)
+        if schedule_state == 'scheduled':
+            return render_template(
+                'konferans/room_scheduled.html',
+                room=room,
+                user_name=user_name,
+                is_owner=is_owner,
+                join_link=f"{request.host_url.rstrip('/')}/konferans/room/{room.room_code}",
+                access_mode=access_mode,
+                requires_code=requires_code,
+                scheduled_at_iso=_scheduled_at_iso(room),
+            )
+        if schedule_state == 'ready':
+            _open_scheduled_room_if_due(room)
 
         # Initialize started_at on first owner join (backfill for legacy rooms)
         if is_owner and not room.started_at:
@@ -2713,9 +2845,15 @@ def get_invite(room_id):
         access_instruction = (
             'Kòd aksè: mande pwopriyetè a' if requires_code else 'Antre ak lyen an sèlman'
         )
+        schedule_instruction = ''
+        if getattr(room, 'scheduled_at', None):
+            schedule_instruction = (
+                f' | Dat: {room.scheduled_at.strftime("%Y-%m-%d %H:%M")} UTC'
+            )
         share_text = (
             f'Renwete m nan Konferans Glory2Yah: {room.room_name} | '
-            f'Kòd sal: {room.room_code} | Lyen: {join_link} | {access_instruction}'
+            f'Kòd sal: {room.room_code} | Lyen: {join_link} | '
+            f'{access_instruction}{schedule_instruction}'
         )
 
         return jsonify({
@@ -2724,6 +2862,8 @@ def get_invite(room_id):
             'room_link': join_link,
             'access_mode': _room_access_mode(room),
             'requires_code': requires_code,
+            'scheduled_at': _scheduled_at_iso(room),
+            'schedule_status': _room_schedule_state(room),
             'room_name': room.room_name,
             'creator_name': room.creator_name,
             'join_link': join_link,

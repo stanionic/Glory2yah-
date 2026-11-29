@@ -239,9 +239,11 @@ def test_check_room_reports_access_mode(app):
 
     assert open_data == {
         'exists': True, 'access_mode': 'open', 'requires_code': False, 'has_password': False,
+        'scheduled_at': None, 'schedule_status': 'live',
     }
     assert protected_data == {
         'exists': True, 'access_mode': 'code', 'requires_code': True, 'has_password': True,
+        'scheduled_at': None, 'schedule_status': 'live',
     }
 
 

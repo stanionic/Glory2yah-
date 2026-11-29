@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="/static/css/konferans.css?v=10">
+<style>
+    .konf-schedule-card {
+        max-width: 500px;
+        margin: 48px auto 0;
+        text-align: center;
+    }
+    .konf-schedule-icon {
+        font-size: 2.8rem;
+        color: var(--konf-accent-light);
+        margin-bottom: 14px;
+        display: block;
+    }
+    .konf-schedule-time {
+        margin: 18px 0 10px;
+        padding: 16px;
+        border-radius: 12px;
+        background: rgba(74, 111, 199, 0.10);
+        border: 1px solid rgba(94, 136, 232, 0.28);
+        color: var(--g2y-text-primary);
+        font-weight: 700;
+        line-height: 1.5;
+    }
+    .konf-schedule-countdown {
+        color: var(--konf-accent-light);
+        font-size: 1.05rem;
+        margin-bottom: 22px;
+    }
+    .konf-schedule-actions {
+        display: grid;
+        gap: 10px;
+    }
+    .konf-schedule-share {
+        margin: 0 0 20px;
+        padding: 16px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(94, 136, 232, 0.22);
+        text-align: left;
+    }
+    .konf-schedule-share-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+    }
+    .konf-schedule-share-row input {
+        min-width: 0;
+        flex: 1;
+    }
+    .konf-schedule-share-row .konf-btn {
+        flex: 0 0 auto;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="konferans-page">
+    <div class="konferans-container konf-schedule-card">
+        <div class="konferans-card">
+            <div class="konferans-card-header">
+                <span class="konf-schedule-icon"><i class="fas fa-calendar-alt"></i></span>
+                <h3>Sal Pwograme</h3>
+                <p class="konf-subtitle">Konferans la ap louvri nan lè li</p>
+            </div>
+            <div class="konferans-card-body">
+                <div class="konferans-section-title">
+                    <i class="fas fa-door-closed"></i> {{ room.room_name | e }}
+                </div>
+
+                <p style="color:var(--g2y-text-secondary);line-height:1.5">
+                    Sal sa a poko louvri. Ou ka rete sou paj sa a; li ap rekòmanse otomatikman lè lè a rive.
+                </p>
+
+                <div class="konf-schedule-time" id="scheduledDateText">
+                    {{ scheduled_at_iso }}
+                </div>
+                <div class="konf-schedule-countdown" id="scheduledCountdown" aria-live="polite">
+                    Nap kalkile tan ki rete...
+                </div>
+
+                {% if is_owner %}
+                <div class="konf-schedule-share">
+                    <div class="konferans-section-title">
+                        <i class="fas fa-share-alt"></i> Pataje Sal Pwograme a
+                    </div>
+
+                    <label for="scheduledInviteLink">Lyen Sal la</label>
+                    <div class="konf-schedule-share-row">
+                        <input type="text" id="scheduledInviteLink" class="form-control" value="{{ join_link | e }}" readonly>
+                        <button type="button" class="konf-btn konf-btn-outline" onclick="copyScheduledValue('scheduledInviteLink')">
+                            <i class="fas fa-copy"></i> Kopye
+                        </button>
+                    </div>
+
+                    <label for="scheduledRoomCode" style="display:block;margin-top:12px">Kòd Sal la</label>
+                    <div class="konf-schedule-share-row">
+                        <input type="text" id="scheduledRoomCode" class="form-control" value="{{ room.room_code | e }}" readonly>
+                        <button type="button" class="konf-btn konf-btn-outline" onclick="copyScheduledValue('scheduledRoomCode')">
+                            <i class="fas fa-copy"></i> Kopye
+                        </button>
+                    </div>
+
+                    {% if requires_code %}
+                    <label for="scheduledAccessCode" style="display:block;margin-top:12px">Kòd Aksè Sal la</label>
+                    <div class="konf-schedule-share-row">
+                        <input type="text" id="scheduledAccessCode" class="form-control" placeholder="Antre kòd aksè ou te chwazi a" autocomplete="off">
+                        <button type="button" class="konf-btn konf-btn-outline" onclick="copyScheduledValue('scheduledAccessCode')">
+                            <i class="fas fa-copy"></i> Kopye
+                        </button>
+                    </div>
+                    {% endif %}
+
+                    <a id="scheduledWhatsAppShare" class="konf-btn konf-btn-success" target="_blank" rel="noopener"
+                       style="width:100%;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;margin-top:14px">
+                        <i class="fab fa-whatsapp"></i> Pataje sou WhatsApp
+                    </a>
+                </div>
+
+                <div class="konf-schedule-actions">
+                    <form method="POST" action="/konferans/start_room/{{ room.room_id }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="konf-btn konf-btn-primary" style="width:100%">
+                            <i class="fas fa-play"></i> Kòmanse kounye a
+                        </button>
+                    </form>
+                    <small style="color:var(--g2y-text-muted);font-size:0.78rem">
+                        Bouton sa a louvri sal la an avan lè pwograme a.
+                    </small>
+                    {% endif %}
+
+                    <a href="/konferans/" class="konf-btn konf-btn-outline" style="width:100%;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px">
+                        <i class="fas fa-arrow-left"></i> Tounen sou Paj Konferans
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    (function () {
+        const scheduledAt = new Date({{ scheduled_at_iso | tojson }});
+        const dateText = document.getElementById('scheduledDateText');
+        const countdown = document.getElementById('scheduledCountdown');
+        const formatter = new Intl.DateTimeFormat(undefined, {
+            dateStyle: 'full',
+            timeStyle: 'short',
+        });
+        const roomId = {{ room.room_id | tojson }};
+        const roomName = {{ room.room_name | tojson }};
+        const roomCode = {{ room.room_code | tojson }};
+        const accessCodeInput = document.getElementById('scheduledAccessCode');
+        const whatsappShare = document.getElementById('scheduledWhatsAppShare');
+
+        if (accessCodeInput) {
+            try {
+                const savedCode = sessionStorage.getItem(`konferans:access-code:${roomId}`);
+                if (savedCode) accessCodeInput.value = savedCode;
+            } catch (_) {}
+        }
+
+        function updateScheduledShare() {
+            if (!whatsappShare) return;
+            const joinLink = document.getElementById('scheduledInviteLink')?.value || window.location.href;
+            const accessCode = accessCodeInput ? (accessCodeInput.value || '').trim() : '';
+            const accessText = accessCodeInput
+                ? (accessCode ? `Kòd aksè: ${accessCode}` : 'Yon kòd aksè obligatwa — mande pwopriyetè a')
+                : 'Antre ak lyen an sèlman';
+            const text =
+                `Renwete m nan Konferans Glory2Yah "${roomName.replace(/"/g, '')}" ` +
+                `— Dat: ${formatter.format(scheduledAt)} — Kòd sal: ${roomCode} ` +
+                `— Lyen: ${joinLink} — ${accessText}`;
+            whatsappShare.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        }
+
+        window.copyScheduledValue = function (id) {
+            const input = document.getElementById(id);
+            if (!input) return;
+            input.focus();
+            input.select();
+            try {
+                navigator.clipboard.writeText(input.value);
+            } catch (_) {
+                document.execCommand('copy');
+            }
+        };
+
+        updateScheduledShare();
+        if (accessCodeInput) {
+            accessCodeInput.addEventListener('input', updateScheduledShare);
+        }
+
+        if (!Number.isNaN(scheduledAt.getTime()) && dateText) {
+            dateText.textContent = formatter.format(scheduledAt);
+        }
+
+        function updateCountdown() {
+            const remaining = scheduledAt.getTime() - Date.now();
+            if (remaining <= 0) {
+                countdown.textContent = 'Lè a rive. Nap louvri sal la...';
+                window.location.reload();
+                return;
+            }
+            const totalSeconds = Math.floor(remaining / 1000);
+            const days = Math.floor(totalSeconds / 86400);
+            const hours = Math.floor((totalSeconds % 86400) / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+            const parts = [];
+            if (days) parts.push(`${days} jou`);
+            if (hours || days) parts.push(`${hours} è`);
+            if (minutes || hours || days) parts.push(`${minutes} min`);
+            parts.push(`${seconds} seg`);
+            countdown.textContent = `Rete: ${parts.join(' ')}`;
+        }
+
+        updateCountdown();
+        setInterval(updateCountdown, 1000);
+    })();
+</script>
+{% endblock %}

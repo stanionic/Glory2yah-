@@ -194,6 +194,17 @@
                 </div>
 
                 <div class="konf-form-group">
+                    <label for="create_scheduled_at">Dat ak Lè Konferans la (Opsyonèl)</label>
+                    <div class="konf-input-icon">
+                        <i class="fas fa-calendar-alt"></i>
+                        <input type="datetime-local" id="create_scheduled_at" class="form-control" step="60">
+                    </div>
+                    <small style="color:var(--g2y-text-muted);font-size:0.75rem;margin-top:4px;display:block">
+                        Kite vid pou kòmanse sal la touswit. Èdtan an se èdtan aparèy ou a.
+                    </small>
+                </div>
+
+                <div class="konf-form-group">
                     <label for="create_user_name">Non w (Oto-ranpli depi kont ou)</label>
                     <div class="konf-input-icon">
                         <i class="fas fa-user-check"></i>
@@ -497,11 +508,28 @@
 
     toggleCreateAccessMode();
 
+    const createScheduleInput = document.getElementById('create_scheduled_at');
+    if (createScheduleInput) {
+        const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
+        createScheduleInput.min = localNow.toISOString().slice(0, 16);
+    }
+
     async function createRoom() {
         const roomName = (document.getElementById('create_room_name')?.value || '').trim();
         const selectedMode = document.querySelector('input[name="create_access_mode"]:checked');
         const accessMode = selectedMode ? selectedMode.value : 'open';
         const password = (document.getElementById('create_password')?.value || '').trim();
+        const scheduleValue = createScheduleInput?.value || '';
+        let scheduledAt = null;
+        if (scheduleValue) {
+            const parsedSchedule = new Date(scheduleValue);
+            if (Number.isNaN(parsedSchedule.getTime()) || parsedSchedule.getTime() <= Date.now()) {
+                alert('Dat konferans la dwe nan lavni.');
+                createScheduleInput?.focus();
+                return;
+            }
+            scheduledAt = parsedSchedule.toISOString();
+        }
         const _anonBlock = document.getElementById('create_room_anon_warn');
         if (_anonBlock) {
             alert('Ou dwe konekte avan ou kapab kreye sal. Klike bouton "Konekte pou Kreye Sal" anwo a.');
@@ -526,7 +554,12 @@
                     'Accept': 'application/json',
                     'X-CSRFToken': getCSRFToken(),
                 },
-                body: JSON.stringify({ room_name: roomName, access_mode: accessMode, password: password })
+                body: JSON.stringify({
+                    room_name: roomName,
+                    access_mode: accessMode,
+                    password: password,
+                    scheduled_at: scheduledAt,
+                })
             });
 
             if (response.status === 401) {
