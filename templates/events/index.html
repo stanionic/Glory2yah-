@@ -28,6 +28,15 @@
         <p>Pati nan mobilizasyon ak rasanbleman yo</p>
     </div>
 
+    {# ── KONSTRIKSYON TANP LAN: dedicated section inside EVÈNMAN ── #}
+    <a class="event-card" href="{{ url_for('konstriksyon.index') }}"
+       style="border:2px solid #0b2a6f;background:linear-gradient(180deg,#f8faff,#eef3ff)">
+        <span class="tag" style="background:#0b2a6f;color:#fff">🏗️ EVÈNMAN · KONSTRIKSYON TANP LAN</span>
+        <h2>KONSTRIKSYON TANP LAN</h2>
+        <p class="sub">Ansanm pou nou konstwi kay Bondye a — kontribye an HTG, USD oswa ak yon jounen travay.</p>
+        <div class="meta">🏛️ Stèl Rekonesans · 💳 MonCash, NatCash, Zelle, Wise, Unibank</div>
+    </a>
+
     {% if events %}
         {% for ev in events %}
         <a class="event-card" href="{{ url_for('events.landing', slug=ev.slug) }}">

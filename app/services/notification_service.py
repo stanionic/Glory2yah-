@@ -62,7 +62,11 @@ def _provider_success(name, resp):
     success would silently mark undelivered alerts as sent. For those providers
     we additionally require the body to be free of an ``ERROR`` marker.
     """
-    if not _http_ok(resp):
+    # CallMeBot answers 210 ("Message queued") when its rate limiter queues
+    # the alert instead of sending it immediately; the body still carries
+    # "Message queued." and the message is accepted for delivery.
+    ok_codes = (200, 201, 202, 210) if name in ('callmebot',) else (200, 201, 202)
+    if not _http_ok(resp, ok_codes):
         return False
     try:
         body = (getattr(resp, 'text', '') or '')
@@ -126,13 +130,41 @@ def _redact_secrets(text):
     return out
 
 
+def _callmebot_safe_message(message, max_encoded=450):
+    """Normalise an alert for CallMeBot's GET endpoint.
+
+    CallMeBot sits behind a WAF that rejects some multi-line payloads with
+    HTTP 403 (observed for real KONSTRIKSYON alerts containing a line such as
+    ``Date :`` after a newline, and for messages containing ``|``). Flattening
+    newlines, normalising separators and capping the URL-encoded length keeps
+    the alert deliverable. The full message remains stored in the local
+    outbox / notification centre; only the WhatsApp copy is compacted.
+    """
+    text = str(message or '').replace('\r\n', '\n').replace('\r', '\n')
+    text = ' '.join(line.strip() for line in text.split('\n') if line.strip())
+    text = text.replace('|', '/')
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(urllib.parse.quote(text)) > max_encoded:
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            candidate = text[:mid].rstrip() + '...'
+            if len(urllib.parse.quote(candidate)) <= max_encoded:
+                lo = mid
+            else:
+                hi = mid - 1
+        text = text[:lo].rstrip() + '...'
+    return text
+
+
 def _provider_callmebot(phone, message, _req):
     apikey = (os.environ.get('CALLMEBOT_APIKEY') or '').strip()
     if not apikey:
         return None
+    safe_message = _callmebot_safe_message(message)
     url = (
         "https://api.callmebot.com/whatsapp.php"
-        f"?phone={phone}&text={urllib.parse.quote(message)}&apikey={apikey}"
+        f"?phone={phone}&text={urllib.parse.quote(safe_message)}&apikey={apikey}"
     )
     return _req.get(url, timeout=10)
 

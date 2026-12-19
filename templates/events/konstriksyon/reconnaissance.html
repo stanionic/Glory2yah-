@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}{% if contrib %}Mèsi {{ contrib.first_name }}! — Stèl Rekonesans | KONSTRIKSYON TANP LAN{% else %}Stèl Rekonesans — KONSTRIKSYON TANP LAN{% endif %}{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Glory2YahPub">
+<meta property="og:title" content="{{ og_title }}">
+<meta property="og:description" content="{{ og_description }}">
+<meta property="og:image" content="{{ og_image }}">
+<meta property="og:image:alt" content="Fasa ofisyèl Tanp lan — Eglise Evangelique de la Gloire de Dieu de Marin">
+<meta property="og:url" content="{{ canonical_url }}">
+{% if not contrib %}<meta name="robots" content="noindex, nofollow">{% endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ og_title }}">
+<meta name="twitter:description" content="{{ og_description }}">
+<meta name="twitter:image" content="{{ og_image }}">
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    :root { --kz-blue:#0b2a6f; --kz-blue-2:#1d4ed8; --kz-gold:#f5b301; --kz-ink:#111827; --kz-mut:#6b7280; }
+    .kz-wrap { max-width: 760px; margin: 0 auto; padding: 84px 14px 110px; }
+    .kz-crumb { font-size: 12.5px; color: var(--kz-mut); font-weight: 700; margin-bottom: 12px; }
+    .kz-crumb a { color: var(--kz-blue-2); text-decoration: none; }
+    .kz-rec { background: linear-gradient(180deg,#0b2a6f,#081c4a); color: #fff; border-radius: 22px; overflow: hidden; box-shadow: 0 8px 26px rgba(11,42,111,.28); }
+    .kz-rec-img { display: block; width: 100%; height: auto; max-height: 440px; object-fit: contain; background: #0b2a6f; }
+    .kz-rec-body { padding: 20px 16px 22px; text-align: center; }
+    .kz-kicker { font-size: 11px; letter-spacing: 2.4px; text-transform: uppercase; color: var(--kz-gold); font-weight: 800; }
+    .kz-rec h1 { margin: 8px 0 4px; font-size: clamp(23px, 5vw, 34px); line-height: 1.12; font-weight: 900; }
+    .kz-rec .kz-recipient { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(20px, 4vw, 28px); color: #fff; margin: 8px 0 12px; overflow-wrap: anywhere; }
+    .kz-msg { background: rgba(255,255,255,.1); border: 1px solid rgba(245,179,1,.55); border-radius: 14px; padding: 14px 15px; font-size: 15px; line-height: 1.65; margin: 0 auto 14px; max-width: 620px; }
+    .kz-badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 900; letter-spacing: .4px; background: #dcfce7; color: #166534; }
+    .kz-date { font-size: 12.5px; color: #c7d2fe; margin-top: 8px; }
+    .kz-btn { display: inline-flex; align-items: center; gap: 6px; padding: 12px 17px; border-radius: 999px; font-weight: 800; font-size: 14px; text-decoration: none; border: 0; cursor: pointer; }
+    .kz-btn-gold { background: var(--kz-gold); color: #1f1300; }
+    .kz-btn-blue { background: var(--kz-blue-2); color: #fff; }
+    .kz-btn-light { background: #fff; color: var(--kz-blue); border: 1.5px solid #dbe3f4; }
+    .kz-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+    .kz-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 18px; padding: 16px; margin-top: 16px; }
+    .kz-card h2 { margin: 0 0 10px; color: var(--kz-blue); font-size: 18px; font-weight: 900; }
+    .kz-stela-mini { background: linear-gradient(180deg,#0b2a6f,#081c4a); border-radius: 14px; padding: 14px; color: #fff; }
+    .kz-stela-mini h3 { color: var(--kz-gold); text-align: center; margin: 0; font-size: 16px; letter-spacing: 1.5px; }
+    .kz-stela-mini .kz-stela-sub { text-align: center; font-size: 11px; color: #c7d2fe; margin: 4px 0 12px; letter-spacing: 1px; }
+    .kz-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 7px; }
+    .kz-name { background: rgba(255,255,255,.1); border: 1px solid rgba(245,179,1,.35); border-radius: 9px; padding: 7px 9px; font-family: Georgia, 'Times New Roman', serif; font-size: 13.5px; text-align: center; overflow-wrap: anywhere; }
+    .kz-share { display: flex; flex-wrap: wrap; gap: 8px; }
+    .kz-share a, .kz-share button { flex: 1 1 130px; justify-content: center; }
+    .kz-note { font-size: 12.5px; color: var(--kz-mut); margin: 10px 0 0; line-height: 1.55; }
+    .kz-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .kz-stat { background: linear-gradient(180deg,#f8faff,#eef3ff); border: 1px solid #dbe3f4; border-radius: 14px; padding: 12px 8px; text-align: center; }
+    .kz-stat b { display: block; font-size: 21px; color: var(--kz-blue); font-weight: 900; line-height: 1.15; }
+    .kz-stat span { font-size: 11px; color: var(--kz-mut); font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
+    .kz-missing { background: #fff; border: 1px solid #e5e7eb; border-radius: 18px; padding: 26px 16px; text-align: center; }
+    .kz-missing h1 { margin: 0 0 8px; font-size: 21px; color: var(--kz-blue); }
+    .kz-missing p { margin: 0 0 14px; color: #4b5563; font-size: 14px; line-height: 1.6; }
+    @media (max-width: 520px) { .kz-wrap { padding-top: 78px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="kz-wrap">
+    <div class="kz-crumb">
+        <a href="{{ url_for('events.index') }}">EVÈNMAN</a> ›
+        <a href="{{ url_for('konstriksyon.index') }}">KONSTRIKSYON TANP LAN</a> ›
+        <span>Rekonesans pèsonèl</span>
+    </div>
+
+    {% if contrib %}
+    <section class="kz-rec" id="kzRecognition">
+        <img class="kz-rec-img" src="{{ url_for('static', filename=facade_static) }}"
+             alt="Fasa ofisyèl Tanp lan — Eglise Evangelique de la Gloire de Dieu de Marin"
+             width="1280" height="720">
+        <div class="kz-rec-body">
+            <div class="kz-kicker">Stèl Rekonesans · KONSTRIKSYON TANP LAN</div>
+            <h1>MÈSI ANPIL!</h1>
+            <div class="kz-recipient">{{ contrib.first_name }} {{ contrib.last_name }}</div>
+            <p class="kz-msg">{{ recognition_message }}</p>
+            <span class="kz-badge">✅ KONFIRME OFISYÈLMAN</span>
+            {% if contrib.confirmed_at %}
+            <div class="kz-date">Dat konfimasyon: {{ contrib.confirmed_at.strftime('%d/%m/%Y') }}</div>
+            {% endif %}
+        </div>
+    </section>
+
+    <div class="kz-card">
+        <h2>📤 Pataje rekonesans ou a</h2>
+        <div class="kz-share">
+            <a class="kz-btn kz-btn-blue" target="_blank" rel="noopener"
+               href="https://wa.me/?text={{ ('MÈSI ANPIL! Kontribisyon mwen pou KONSTRIKSYON TANP LAN konfime ofisyèlman. ' ~ share_url)|urlencode }}">📲 WhatsApp</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener"
+               href="https://www.facebook.com/sharer/sharer.php?u={{ share_url|urlencode }}">📘 Facebook</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener"
+               href="fb-messenger://share/?link={{ share_url|urlencode }}">💬 Messenger</a>
+            <button type="button" class="kz-btn kz-btn-light" onclick="kzRecCopy('{{ share_url }}', this)">🔗 Kopye lyen an</button>
+        </div>
+        <p class="kz-note">
+            Lyen sa a pèsonèl epi li pa mande okenn koneksyon. Li pa montre okenn done prive
+            (ni telefòn, ni montan, ni prèv peman). Ou ka pataje l ak fanmi ak zanmi ou.
+        </p>
+    </div>
+
+    <div class="kz-card">
+        <h2>🏛️ Stèl Rekonesans la</h2>
+        <div class="kz-stela-mini">
+            <h3>STÈL DE REKONESANS</h3>
+            <div class="kz-stela-sub">MÈSI POU CHAK MOUN KI KONTRIBYE</div>
+            {% if stela and stela['items'] %}
+            <div class="kz-names">
+                {% for c in stela['items'] %}
+                <div class="kz-name">{{ c.display_name }}</div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p style="text-align:center;color:#c7d2fe;font-size:13px;margin:8px 0">Non ou ap parèt sou stèl la.</p>
+            {% endif %}
+        </div>
+        <div class="kz-actions" style="justify-content:flex-start">
+            <a class="kz-btn kz-btn-gold" href="{{ url_for('konstriksyon.stele') }}">🏛️ Konsilte tout stèl la</a>
+            <a class="kz-btn kz-btn-light" href="{{ url_for('konstriksyon.index') }}#kontribye">🤝 Kontribye tou</a>
+        </div>
+    </div>
+
+    <div class="kz-card">
+        <h2>📊 Kontè piblik yo</h2>
+        <div class="kz-stats">
+            <div class="kz-stat"><b>{{ stats.financial_contributors }}</b><span>Kontribitè finansyè konfime</span></div>
+            <div class="kz-stat"><b>{{ '{:,.0f}'.format(stats.total_htg).replace(',', ' ') }} HTG</b><span>Total konfime (HTG)</span></div>
+            <div class="kz-stat"><b>{{ '{:,.2f}'.format(stats.total_usd) }} USD</b><span>Total konfime (USD)</span></div>
+            <div class="kz-stat"><b>{{ stats.work_days_completed }}</b><span>Jounen travay akonpli</span></div>
+            <div class="kz-stat"><b>{{ stats.stela_names }}</b><span>Non sou stèl la</span></div>
+        </div>
+        <p class="kz-note">HTG ak USD pa janm melanje. Kontribisyon an atant oswa rejte pa antre nan okenn total.</p>
+    </div>
+    {% else %}
+    <section class="kz-missing" id="kzRecognitionMissing">
+        <div style="font-size:42px;line-height:1">🔎</div>
+        <h1>Lyen rekonesans sa a pa disponib</h1>
+        <p>
+            Lyen pèsonèl sa a pa egziste, li pa aktif, oswa kontribisyon an poko konfime pa
+            administrasyon an. Tanpri tcheke lyen an byen epi eseye ankò.
+        </p>
+        <div class="kz-actions" style="justify-content:center;margin-top:0">
+            <a class="kz-btn kz-btn-gold" href="{{ url_for('konstriksyon.index') }}">← KONSTRIKSYON TANP LAN</a>
+            <a class="kz-btn kz-btn-light" href="{{ url_for('konstriksyon.stele') }}">🏛️ Stèl Rekonesans</a>
+        </div>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% if contrib %}
+<script>
+(function () {
+    window.kzRecCopy = function (text, btn) {
+        function done() {
+            if (!btn) return;
+            var old = btn.textContent;
+            btn.textContent = '✅ Kopye!';
+            setTimeout(function () { btn.textContent = old; }, 1800);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function () { window.prompt('Kopye:', text); });
+        } else { window.prompt('Kopye:', text); }
+    };
+    // Share analytics (existing EVÈNMAN share endpoint).
+    document.querySelectorAll('.kz-share a').forEach(function (el) {
+        el.addEventListener('click', function () {
+            var txt = (el.textContent || '').toLowerCase();
+            var ch = txt.indexOf('whatsapp') >= 0 ? 'whatsapp' : (txt.indexOf('facebook') >= 0 ? 'facebook' : 'messenger');
+            try {
+                fetch('{{ url_for("konstriksyon.share") }}', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}'},
+                    body: JSON.stringify({channel: ch})
+                });
+            } catch (e) {}
+        });
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

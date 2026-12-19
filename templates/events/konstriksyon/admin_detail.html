@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}Dosye {{ contrib.reference }} — KONSTRIKSYON TANP LAN | Admin{% endblock %}
+
+{% block extra_css %}
+<style>
+    :root { --ka-blue:#0b2a6f; --ka-blue-2:#1d4ed8; --ka-gold:#f5b301; --ka-ink:#111827; --ka-mut:#6b7280; --ka-line:#e5e7eb; }
+    .ka-wrap { max-width: 1000px; margin: 0 auto; padding: 84px 14px 110px; }
+    .ka-crumb { font-size: 12.5px; color: var(--ka-mut); font-weight: 700; margin-bottom: 10px; }
+    .ka-crumb a { color: var(--ka-blue-2); text-decoration: none; }
+    .ka-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .ka-head h1 { margin: 0; font-size: clamp(20px, 4vw, 26px); font-weight: 900; color: var(--ka-blue); }
+    .ka-ref { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; font-weight: 800; background: #eef3ff; color: var(--ka-blue); padding: 4px 10px; border-radius: 8px; display: inline-block; margin-top: 4px; }
+    .ka-btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 15px; border-radius: 10px; font-weight: 800; font-size: 13px; text-decoration: none; border: 0; cursor: pointer; line-height: 1.2; }
+    .ka-btn-blue { background: var(--ka-blue-2); color: #fff; }
+    .ka-btn-gold { background: var(--ka-gold); color: #1f1300; }
+    .ka-btn-green { background: #16a34a; color: #fff; }
+    .ka-btn-red { background: #dc2626; color: #fff; }
+    .ka-btn-light { background: #fff; color: var(--ka-blue); border: 1.5px solid #dbe3f4; }
+    .ka-btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 8px; }
+    .ka-card { background: #fff; border: 1px solid var(--ka-line); border-radius: 16px; padding: 15px; margin-bottom: 16px; box-shadow: 0 2px 10px rgba(15,23,42,.04); }
+    .ka-card h2 { margin: 0 0 11px; font-size: 17px; color: var(--ka-blue); font-weight: 900; }
+    .ka-dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .ka-dl > div { border: 1px solid #eef1f6; border-radius: 10px; padding: 9px 11px; background: #fafbff; }
+    .ka-dl dt { font-size: 10.5px; text-transform: uppercase; letter-spacing: .4px; color: var(--ka-mut); font-weight: 800; margin: 0 0 3px; }
+    .ka-dl dd { margin: 0; font-size: 13.5px; color: var(--ka-ink); font-weight: 600; overflow-wrap: anywhere; line-height: 1.5; white-space: pre-line; }
+    .ka-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 900; letter-spacing: .3px; white-space: nowrap; }
+    .ka-b-PENDING, .ka-b-WORK_PENDING { background: #fef3c7; color: #92400e; }
+    .ka-b-CONFIRMED, .ka-b-WORK_CONFIRMED { background: #dcfce7; color: #166534; }
+    .ka-b-REJECTED { background: #fee2e2; color: #991b1b; }
+    .ka-b-test { background: #e0e7ff; color: #3730a3; }
+    .ka-b-pending { background: #fef3c7; color: #92400e; }
+    .ka-b-sent { background: #dcfce7; color: #166534; }
+    .ka-b-failed { background: #fee2e2; color: #991b1b; }
+    .ka-mut { color: var(--ka-mut); font-size: 12px; }
+    .ka-field label { display: block; font-size: 11.5px; font-weight: 800; color: #374151; margin-bottom: 4px; }
+    .ka-field textarea, .ka-field input { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1.5px solid #d1d5db; border-radius: 9px; font-size: 13.5px; background: #fff; color: var(--ka-ink); }
+    .ka-actions { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+    .ka-proof { border: 1px solid var(--ka-line); border-radius: 11px; padding: 10px 11px; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+    .ka-proof b { font-size: 13px; overflow-wrap: anywhere; }
+    .ka-hist { border-left: 3px solid #c7d2fe; padding: 0 0 0 10px; margin: 0 0 10px; }
+    .ka-hist b { font-size: 13px; color: var(--ka-ink); }
+    .ka-hist p { margin: 2px 0 0; font-size: 12.5px; color: #374151; white-space: pre-line; overflow-wrap: anywhere; }
+    .ka-empty { text-align: center; color: var(--ka-mut); font-size: 13px; padding: 14px 8px; margin: 0; }
+    .ka-warn { background: #fef3c7; border: 1px solid #fcd34d; color: #92400e; border-radius: 12px; padding: 11px 13px; font-size: 13px; font-weight: 700; margin-bottom: 12px; line-height: 1.55; }
+    .ka-okbox { background: #f0fdf4; border: 1px solid #86efac; color: #166534; border-radius: 12px; padding: 11px 13px; font-size: 13px; font-weight: 700; margin-bottom: 12px; line-height: 1.55; }
+    .ka-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    @media (max-width: 520px) { .ka-wrap { padding-top: 78px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ka-wrap">
+    <div class="ka-crumb">
+        <a href="{{ url_for('admin.dashboard') }}">Panno Administratè</a> ›
+        <a href="{{ url_for('admin_konstriksyon.admin_index') }}">KONSTRIKSYON TANP LAN</a> ›
+        <span>Dosye {{ contrib.reference }}</span>
+    </div>
+
+    <div class="ka-head">
+        <div>
+            <h1>📁 {{ contrib.full_name }}</h1>
+            <span class="ka-ref">{{ contrib.reference }}</span>
+            <span class="ka-badge ka-b-{{ contrib.status }}">{{ contrib.status }}</span>
+            {% if contrib.is_test %}<span class="ka-badge ka-b-test">TEST</span>{% endif %}
+        </div>
+        <div class="ka-actions">
+            <a class="ka-btn ka-btn-light" href="{{ url_for('admin_konstriksyon.admin_index') }}">← Lis la</a>
+        </div>
+    </div>
+
+    {% if contrib.is_test %}
+    <div class="ka-warn">
+        🧪 Dosye sa a idantifye kòm <b>TEST</b>. Li ka efase san danje apre verifikasyon (done test la pa antre nan kontè piblik yo).
+    </div>
+    {% endif %}
+
+    {% if contrib.status == 'PENDING' or contrib.status == 'WORK_PENDING' %}
+    <div class="ka-warn">
+        ⏳ Dosye sa a an atant. Verifye prèv peman an (si genyen) epi konfime oswa rejte manyèlman.
+        <b>Okenn kontribisyon finansyè pa janm konfime otomatikman.</b>
+    </div>
+    {% elif contrib.status == 'CONFIRMED' and contrib.recognition_active and contrib.recognition_token %}
+    <div class="ka-okbox">
+        ✅ Dosye sa a konfime{% if contrib.confirmed_at %} {{ contrib.confirmed_at.strftime('%d/%m/%Y %H:%M') }}{% endif %}
+        {% if contrib.confirmed_by_name %} pa {{ contrib.confirmed_by_name }}{% endif %}.
+        Non an parèt sou Stèl Rekonesans la.
+        <br>Lyen pèsonèl: <a href="{{ url_for('konstriksyon.reconnaissance', token=contrib.recognition_token) }}" target="_blank" rel="noopener" style="color:#166534;font-weight:800;overflow-wrap:anywhere">{{ url_for('konstriksyon.reconnaissance', token=contrib.recognition_token, _external=True) }}</a>
+    </div>
+    {% elif contrib.status == 'WORK_CONFIRMED' %}
+    <div class="ka-okbox">✅ Jounen travay la konfime{% if contrib.confirmed_at %} {{ contrib.confirmed_at.strftime('%d/%m/%Y %H:%M') }}{% endif %}. Li konte nan kontè « jounen travay akonpli » epi li pa parèt sou stèl finansyè a.</div>
+    {% elif contrib.status == 'REJECTED' %}
+    <div class="ka-warn" style="background:#fef2f2;border-color:#fca5a5;color:#991b1b">❌ Dosye sa a rejte{% if contrib.rejected_at %} {{ contrib.rejected_at.strftime('%d/%m/%Y %H:%M') }}{% endif %}. Li pa parèt sou stèl la epi li pa antre nan okenn total.</div>
+    {% endif %}
+
+    {# ── DETAILS ── #}
+    <div class="ka-card">
+        <h2>📋 Enfòmasyon dosye a</h2>
+        <div class="ka-dl">
+            <div><dt>Kontribitè</dt><dd>{{ contrib.full_name }}</dd></div>
+            <div><dt>Telefòn / WhatsApp</dt><dd>{{ contrib.phone }}</dd></div>
+            <div><dt>Tip kontribisyon</dt><dd>{{ contrib.contribution_type }}{% if contrib.is_work %} (travay — 0 peman){% endif %}</dd></div>
+            {% if not contrib.is_work %}
+            <div><dt>Montan</dt><dd>{{ contrib.amount }} {{ contrib.effective_currency or '' }}</dd></div>
+            <div><dt>Mwayen peman</dt><dd>{{ contrib.payment_method or '—' }}</dd></div>
+            {% else %}
+            <div><dt>Metye / konpetans</dt><dd>{{ contrib.work_skill or '—' }}</dd></div>
+            <div><dt>Dat disponibilite</dt><dd>{{ contrib.work_availability.strftime('%d/%m/%Y') if contrib.work_availability else '—' }}</dd></div>
+            {% endif %}
+            <div><dt>Estati</dt><dd><span class="ka-badge ka-b-{{ contrib.status }}">{{ contrib.status }}</span> {{ contrib.status_label }}</dd></div>
+            <div><dt>Dat soumèt</dt><dd>{{ contrib.created_at.strftime('%d/%m/%Y %H:%M') if contrib.created_at else '—' }}</dd></div>
+            <div><dt>Dat konfimasyon</dt><dd>{{ contrib.confirmed_at.strftime('%d/%m/%Y %H:%M') if contrib.confirmed_at else '—' }}</dd></div>
+            <div><dt>Admin validatè</dt><dd>{{ contrib.confirmed_by_name or '—' }}</dd></div>
+            <div><dt>Dat rejè</dt><dd>{{ contrib.rejected_at.strftime('%d/%m/%Y %H:%M') if contrib.rejected_at else '—' }}</dd></div>
+            <div style="grid-column:1/-1"><dt>Deskripsyon</dt><dd>{{ contrib.description or '—' }}</dd></div>
+            <div style="grid-column:1/-1"><dt>Dènye nòt administratif</dt><dd>{{ contrib.admin_note or '—' }}</dd></div>
+        </div>
+    </div>
+
+    {# ── ACTIONS ── #}
+    {% if can_confirm %}
+    <div class="ka-card">
+        <h2>⚖️ Desizyon administratè</h2>
+        <p class="ka-mut" style="margin:0 0 10px">
+            Konfimasyon an atomik epi idempotan: li chanje estati a, anrejistre dat la ak non administratè a,
+            ajoute non an sou stèl la (pou finansyè), kreye yon lyen pèsonèl inik epi mete notifikasyon yo nan outbox.
+        </p>
+        <div class="ka-grid2">
+            <form method="post" action="{{ url_for('admin_konstriksyon.confirm', contribution_id=contrib.id) }}"
+                  onsubmit="return confirm('Konfime kontribisyon {{ contrib.reference }}? Aksyon sa a pa ka defèt.')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="ka-field">
+                    <label for="confirmNote">Nòt pou konfimasyon (opsyonèl)</label>
+                    <textarea id="confirmNote" name="note" rows="2" maxlength="2000" placeholder="Egz: Prèv MonCash verifye, ref. tranzaksyon 12345."></textarea>
+                </div>
+                <button type="submit" class="ka-btn ka-btn-green" style="width:100%;justify-content:center;margin-top:8px">
+                    ✅ Konfime kontribisyon an
+                </button>
+            </form>
+            <form method="post" action="{{ url_for('admin_konstriksyon.reject', contribution_id=contrib.id) }}"
+                  onsubmit="return confirm('Rejte kontribisyon {{ contrib.reference }}?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="ka-field">
+                    <label for="rejectNote">Rezon rejè (opsyonèl)</label>
+                    <textarea id="rejectNote" name="note" rows="2" maxlength="2000" placeholder="Egz: Prèv peman an pa lizib oswa montan an pa koresponn."></textarea>
+                </div>
+                <button type="submit" class="ka-btn ka-btn-red" style="width:100%;justify-content:center;margin-top:8px">
+                    ❌ Rejte kontribisyon an
+                </button>
+            </form>
+        </div>
+    </div>
+    {% else %}
+    <div class="ka-card">
+        <h2>📝 Ajoute yon nòt administratif</h2>
+        <form method="post" action="{{ url_for('admin_konstriksyon.add_note', contribution_id=contrib.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="ka-field">
+                <label for="adminNote">Nòt</label>
+                <textarea id="adminNote" name="note" rows="2" maxlength="2000" required placeholder="Nòt entèn sou dosye a..."></textarea>
+            </div>
+            <button type="submit" class="ka-btn ka-btn-blue" style="margin-top:8px">💾 Anrejistre nòt la</button>
+        </form>
+    </div>
+    {% endif %}
+
+    <div class="ka-grid2">
+        {# ── PROOFS ── #}
+        <div class="ka-card">
+            <h2>📎 Prèv peman ({{ proofs|length }})</h2>
+            {% for p in proofs %}
+            <div class="ka-proof">
+                <div>
+                    <b>{{ p.original_name or p.stored_name }}</b><br>
+                    <span class="ka-mut">
+                        {{ p.mime or '—' }} · {{ ((p.size or 0) / 1024)|round(1) }} KB ·
+                        {{ p.created_at.strftime('%d/%m/%Y %H:%M') if p.created_at else '' }}
+                        {% if p.is_supplementary %} · <b>konplemantè</b>{% endif %}
+                    </span>
+                </div>
+                <a class="ka-btn ka-btn-blue ka-btn-sm" target="_blank" rel="noopener"
+                   href="{{ url_for('admin_konstriksyon.proof', proof_id=p.id) }}">Ouvri prèv la</a>
+            </div>
+            {% else %}
+            <p class="ka-empty">Pa gen prèv peman ki telechaje pou dosye sa a.</p>
+            {% endfor %}
+            <p class="ka-mut" style="margin:10px 0 0">
+                Fichye yo anrejistre an prive (andeyò dossier piblik la) epi yo aksesib sèlman pa administratè ki konekte yo.
+                Fòma aksepte: JPG, JPEG, PNG, PDF (maks. 8 MB).
+            </p>
+        </div>
+
+        {# ── HISTORY ── #}
+        <div class="ka-card">
+            <h2>🕓 Istorik ({{ history|length }})</h2>
+            {% for h in history %}
+            <div class="ka-hist">
+                <b>{{ h.event }}</b>
+                <span class="ka-mut">
+                    {% if h.from_status or h.to_status %} · {{ h.from_status or '—' }} → {{ h.to_status or '—' }}{% endif %}
+                    · {{ h.actor_name or 'sistèm' }} · {{ h.created_at.strftime('%d/%m/%Y %H:%M') if h.created_at else '' }}
+                </span>
+                {% if h.note %}<p>{{ h.note }}</p>{% endif %}
+            </div>
+            {% else %}
+            <p class="ka-empty">Pa gen istorik.</p>
+            {% endfor %}
+        </div>
+    </div>
+
+    {# ── ALERTS ── #}
+    <div class="ka-card">
+        <h2>📲 Alèt WhatsApp ki asosye ({{ alerts|length }})</h2>
+        {% for o in alerts %}
+        <div class="ka-proof">
+            <div>
+                <b>{{ o.event_type }}</b>
+                <span class="ka-badge ka-b-{{ o.status }}">{{ o.status }}</span><br>
+                <span class="ka-mut">
+                    {{ o.phone }} · {{ o.attempts }} esè ·
+                    {{ o.created_at.strftime('%d/%m/%Y %H:%M') if o.created_at else '' }}
+                    {% if o.provider %} · provider: {{ o.provider }}{% endif %}
+                    {% if o.sent_at %} · aksepte {{ o.sent_at.strftime('%d/%m/%Y %H:%M') }}{% endif %}
+                </span>
+                {% if o.last_error %}<div class="ka-mut" style="color:#991b1b;margin-top:3px;overflow-wrap:anywhere">Dènye erè: {{ o.last_error }}</div>{% endif %}
+            </div>
+        </div>
+        {% else %}
+        <p class="ka-empty">Pa gen alèt outbox pou dosye sa a.</p>
+        {% endfor %}
+        <p class="ka-mut" style="margin:8px 0 0">Estati « sent » vle di provider la aksepte mesaj la (HTTP 2xx) — se pa yon prèv ke moun nan li li.</p>
+    </div>
+
+    {% if contrib.is_test %}
+    <div class="ka-card">
+        <h2>🧹 Netwaye done TEST</h2>
+        <p class="ka-mut" style="margin:0 0 10px">Sèlman dosye ki make TEST ka efase. Sa a efase dosye a, istorik li, prèv prive li yo ak alèt outbox li yo.</p>
+        <form method="post" action="{{ url_for('admin_konstriksyon.delete_test', contribution_id=contrib.id) }}"
+              onsubmit="return confirm('Efase dosye TEST {{ contrib.reference }} nèt? Aksyon sa a pa ka defèt.')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="ka-btn ka-btn-red">🗑️ Efase dosye TEST la</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

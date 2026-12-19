@@ -1,0 +1,564 @@
+{% extends "base.html" %}
+{% block title %}KONSTRIKSYON TANP LAN — Evènman | Glory2YahPub{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Glory2YahPub">
+<meta property="og:title" content="{{ og_title }}">
+<meta property="og:description" content="{{ og_description }}">
+<meta property="og:image" content="{{ og_image }}">
+<meta property="og:image:alt" content="Fasa ofisyèl Tanp lan — Eglise Evangelique de la Gloire de Dieu de Marin">
+<meta property="og:url" content="{{ canonical_url }}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ og_title }}">
+<meta name="twitter:description" content="{{ og_description }}">
+<meta name="twitter:image" content="{{ og_image }}">
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    :root { --kz-blue:#0b2a6f; --kz-blue-2:#1d4ed8; --kz-gold:#f5b301; --kz-ink:#111827; --kz-mut:#6b7280; }
+    .kz-wrap { max-width: 860px; margin: 0 auto; padding: 84px 14px 110px; }
+    .kz-hero { position: relative; border-radius: 22px; overflow: hidden; background: #081c4a; color: #fff; }
+    .kz-hero-img { display: block; width: 100%; height: auto; max-height: 520px; object-fit: contain; background: #0b2a6f; }
+    .kz-hero-body { padding: 20px 18px 24px; text-align: center; background: linear-gradient(180deg, #0b2a6f, #081c4a); }
+    .kz-kicker { font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: var(--kz-gold); font-weight: 800; }
+    .kz-hero h1 { margin: 8px 0 4px; font-size: clamp(24px, 5vw, 38px); line-height: 1.08; font-weight: 900; }
+    .kz-hero .kz-sub { margin: 0 0 12px; color: #c7d2fe; font-size: 15px; font-weight: 600; }
+    .kz-msg { background: rgba(255,255,255,.09); border: 1px solid rgba(245,179,1,.5); border-radius: 14px; padding: 13px 15px; font-size: 14.5px; line-height: 1.6; margin: 0 auto 16px; max-width: 680px; }
+    .kz-actions { display: flex; flex-wrap: wrap; gap: 9px; justify-content: center; }
+    .kz-btn { display: inline-flex; align-items: center; gap: 6px; padding: 12px 17px; border-radius: 999px; font-weight: 800; font-size: 14px; text-decoration: none; border: 0; cursor: pointer; }
+    .kz-btn-gold { background: var(--kz-gold); color: #1f1300; }
+    .kz-btn-blue { background: var(--kz-blue-2); color: #fff; }
+    .kz-btn-ghost { background: transparent; color: #fff; border: 1.5px solid rgba(255,255,255,.6); }
+    .kz-btn-light { background: #fff; color: var(--kz-blue); border: 1.5px solid #dbe3f4; }
+    .kz-btn:active { transform: scale(.98); }
+    .kz-section { background: #fff; border: 1px solid #e5e7eb; border-radius: 18px; padding: 18px 16px; margin-top: 16px; box-shadow: 0 2px 10px rgba(15,23,42,.04); }
+    .kz-section > h2 { margin: 0 0 12px; font-size: 19px; color: var(--kz-blue); font-weight: 900; }
+    .kz-video-box { border-radius: 14px; overflow: hidden; background: #000; }
+    .kz-video-box video { display: block; width: 100%; height: auto; max-height: 78vh; background: #000; }
+    .kz-note { font-size: 12.5px; color: var(--kz-mut); margin: 8px 0 0; }
+    .kz-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .kz-stat { background: linear-gradient(180deg,#f8faff,#eef3ff); border: 1px solid #dbe3f4; border-radius: 14px; padding: 14px 8px; text-align: center; }
+    .kz-stat b { display: block; font-size: 23px; color: var(--kz-blue); font-weight: 900; line-height: 1.1; }
+    .kz-stat span { font-size: 11.5px; color: var(--kz-mut); font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+    .kz-form label { display: block; font-size: 12.5px; font-weight: 800; color: #374151; margin: 0 0 5px; }
+    .kz-form .kz-field { margin-bottom: 12px; }
+    .kz-form input[type=text], .kz-form input[type=tel], .kz-form input[type=number], .kz-form input[type=date], .kz-form input[type=file], .kz-form select, .kz-form textarea {
+        width: 100%; box-sizing: border-box; padding: 11px 12px; border: 1.5px solid #d1d5db; border-radius: 11px; font-size: 15px; background: #fff; color: var(--kz-ink);
+    }
+    .kz-form input:focus, .kz-form select:focus, .kz-form textarea:focus { outline: 2px solid #93c5fd; border-color: var(--kz-blue-2); }
+    .kz-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kz-types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+    .kz-type-opt { position: relative; }
+    .kz-type-opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+    .kz-type-opt label { display: block; text-align: center; border: 2px solid #dbe3f4; border-radius: 14px; padding: 11px 6px; cursor: pointer; margin: 0; background: #f8faff; transition: .15s; }
+    .kz-type-opt label b { display: block; font-size: 13.5px; color: var(--kz-blue); }
+    .kz-type-opt label small { color: var(--kz-mut); font-size: 10.5px; font-weight: 600; }
+    .kz-type-opt input:checked + label { border-color: var(--kz-gold); background: #fffbea; box-shadow: 0 0 0 3px rgba(245,179,1,.22); }
+    .kz-hint { font-size: 12px; color: var(--kz-mut); margin: 5px 0 0; }
+    .kz-methods { display: grid; gap: 9px; }
+    .kz-method { border: 1.5px solid #e5e7eb; border-radius: 14px; padding: 11px 12px; background: #fbfcff; }
+    .kz-method.kz-method-active { border-color: var(--kz-blue-2); background: #eef4ff; }
+    .kz-method-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .kz-method-name { font-weight: 900; color: var(--kz-blue); font-size: 15px; }
+    .kz-method-num { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; font-size: 15.5px; color: #111827; }
+    .kz-method-ben { font-size: 12.5px; color: #4b5563; }
+    .kz-copy { border: 1px solid #c7d2fe; background: #fff; color: var(--kz-blue); border-radius: 9px; padding: 6px 10px; font-weight: 800; font-size: 12px; cursor: pointer; }
+    .kz-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 900; letter-spacing: .3px; }
+    .kz-b-PENDING, .kz-b-WORK_PENDING { background: #fef3c7; color: #92400e; }
+    .kz-b-CONFIRMED, .kz-b-WORK_CONFIRMED { background: #dcfce7; color: #166534; }
+    .kz-b-REJECTED { background: #fee2e2; color: #991b1b; }
+    .kz-share { display: flex; flex-wrap: wrap; gap: 8px; }
+    .kz-share a, .kz-share button { flex: 1 1 130px; text-align: center; justify-content: center; }
+    .kz-ok-box { border: 1.5px solid #86efac; background: #f0fdf4; border-radius: 14px; padding: 14px; }
+    .kz-err { display: none; background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 11px; padding: 10px 12px; font-size: 13.5px; font-weight: 700; margin-bottom: 10px; }
+    .kz-stela-mini { background: linear-gradient(180deg,#0b2a6f,#081c4a); border-radius: 14px; padding: 14px; color: #fff; }
+    .kz-stela-mini .kz-facade { border-radius: 10px; overflow: hidden; margin-bottom: 12px; }
+    .kz-stela-mini .kz-facade img { display: block; width: 100%; height: auto; }
+    .kz-stela-mini h3 { color: var(--kz-gold); text-align: center; margin: 0; font-size: 16px; letter-spacing: 1.5px; }
+    .kz-stela-mini .kz-stela-sub { text-align: center; font-size: 11px; color: #c7d2fe; margin: 4px 0 12px; letter-spacing: 1px; }
+    .kz-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 7px; }
+    .kz-name { background: rgba(255,255,255,.1); border: 1px solid rgba(245,179,1,.35); border-radius: 9px; padding: 7px 9px; font-family: Georgia, 'Times New Roman', serif; font-size: 13.5px; text-align: center; overflow-wrap: anywhere; }
+    .kz-track { border: 1px solid #e5e7eb; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+    .kz-track small { color: var(--kz-mut); }
+    .kz-pagination { display: flex; gap: 8px; justify-content: center; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    @media (max-width: 520px) {
+        .kz-row2 { grid-template-columns: 1fr; }
+        .kz-types { grid-template-columns: 1fr; }
+        .kz-wrap { padding-top: 78px; }
+    }
+    @media print { .kz-actions, .kz-share, nav, header, .g2y-bottom-nav { display: none !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<script>window.__KZ_SLUG__ = "{{ slug }}";</script>
+<div class="kz-wrap" id="kzTop">
+
+    {# ── HERO ── #}
+    <section class="kz-hero">
+        <img class="kz-hero-img" src="{{ url_for('static', filename=facade_static) }}"
+             alt="Fasa ofisyèl Tanp lan — Eglise Evangelique de la Gloire de Dieu de Marin"
+             width="1280" height="720">
+        <div class="kz-hero-body">
+            <div class="kz-kicker">Évènement · EVÈNMAN</div>
+            <h1>KONSTRIKSYON TANP LAN</h1>
+            <p class="kz-sub">Ansanm pou nou konstwi kay Bondye a</p>
+            <p class="kz-msg">« {{ principal_message }} »</p>
+            <div class="kz-actions">
+                <a class="kz-btn kz-btn-gold" href="#kontribye">🤝 Kontribye</a>
+                <a class="kz-btn kz-btn-blue" href="#kontribye" onclick="kzPickType('work_day')">🛠️ Pwopoze yon jounen travay</a>
+                <a class="kz-btn kz-btn-ghost" href="{{ url_for('konstriksyon.stele') }}">🏛️ Konsilte stèl la</a>
+                <button type="button" class="kz-btn kz-btn-ghost" id="kzShareOpen">📤 Pataje evènman an</button>
+            </div>
+        </div>
+    </section>
+
+    {# ── SHARE PANEL ── #}
+    <section class="kz-section" id="kzSharePanel" hidden>
+        <h2>📤 Pataje evènman an</h2>
+        <p class="kz-note" style="margin-bottom:10px">Nenpòt moun ka ouvri lyen an epi kontribye dirèkteman san yo pa bezwen kont.</p>
+        <div class="kz-share">
+            <a class="kz-btn kz-btn-blue" target="_blank" rel="noopener" href="https://wa.me/?text={{ ('KONSTRIKSYON TANP LAN — Ansanm pou nou konstwi kay Bondye a. ' ~ share_url)|urlencode }}">📲 WhatsApp</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u={{ share_url|urlencode }}">📘 Facebook</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener" href="fb-messenger://share/?link={{ share_url|urlencode }}">💬 Messenger</a>
+            <button type="button" class="kz-btn kz-btn-light" onclick="kzCopy('{{ share_url }}', this)">🔗 Kopye lyen an</button>
+        </div>
+    </section>
+
+    {# ── VIDEO ── #}
+    <section class="kz-section" id="video">
+        <h2>🎬 Videyo pwomosyonèl pwojè a</h2>
+        <div class="kz-video-box">
+            <video controls playsinline preload="metadata" poster="{{ url_for('static', filename=facade_static) }}">
+                <source src="{{ url_for('static', filename=video_static) }}" type="video/mp4">
+                Navigatè w la pa sipòte videyo a. <a href="{{ url_for('static', filename=video_static) }}">Telechaje videyo a</a>.
+            </video>
+        </div>
+        <p class="kz-note">Videyo a fonksyone sou telefòn, tablèt ak òdinatè.</p>
+    </section>
+
+    {# ── DESCRIPTION ── #}
+    <section class="kz-section" id="deskripsyon">
+        <h2>🏗️ Konsènan konstriksyon an</h2>
+        <p style="margin:0 0 10px;color:#374151;font-size:14.5px;line-height:1.7">
+            Tanp lan ap bati pou <b>Eglise Evangelique de la Gloire de Dieu de Marin</b> —
+            yon espas pou adorasyon, lapriyè ak sèvis kominotè. Chak kontribisyon finanziè
+            (an goud oswa an dola) ak chak jounen travay ede nou rive pi vit nan objektif la.
+        </p>
+        <p style="margin:0;color:#374151;font-size:14.5px;line-height:1.7">
+            <b>Chak kontribisyon gen valè, chak jounen travay konte.</b> Tout kontribisyon
+            finansyè dwe verifye pa yon administratè anvan yo parèt sou Stèl Rekonesans la.
+            Kontribisyon an travay yo swiv separeman epi yo konfime apre travay la reyalize.
+        </p>
+    </section>
+
+    {# ── COUNTERS ── #}
+    <section class="kz-section" id="kontè">
+        <h2>📊 Kontè piblik yo (mizajou otomatik)</h2>
+        <div class="kz-stats" id="kzStats">
+            <div class="kz-stat"><b data-kz="financial_contributors">{{ stats.financial_contributors }}</b><span>Kontribitè finansyè konfime</span></div>
+            <div class="kz-stat"><b data-kz="total_htg">{{ '{:,.0f}'.format(stats.total_htg).replace(',', ' ') }} HTG</b><span>Total konfime (HTG)</span></div>
+            <div class="kz-stat"><b data-kz="total_usd">{{ '{:,.2f}'.format(stats.total_usd) }} USD</b><span>Total konfime (USD)</span></div>
+            <div class="kz-stat"><b data-kz="work_days_completed">{{ stats.work_days_completed }}</b><span>Jounen travay akonpli</span></div>
+            <div class="kz-stat"><b data-kz="stela_names">{{ stats.stela_names }}</b><span>Non sou stèl la</span></div>
+        </div>
+        <p class="kz-note">HTG ak USD pa janm melanje. Kontribisyon an atant oswa rejte pa antre nan okenn total.</p>
+    </section>
+
+    {# ── JUST SUBMITTED / TRACKING ── #}
+    {% if just_submitted %}
+    <section class="kz-section" id="swivi">
+        <h2>✅ Nou resevwa kontribisyon w la</h2>
+        <div class="kz-ok-box">
+            <div style="font-weight:900;color:#166534;font-size:16px">Referans: {{ just_submitted.reference }}</div>
+            <div style="margin-top:6px;font-size:14px;color:#14532d">
+                {{ just_submitted.full_name }} ·
+                {% if just_submitted.is_work %}Jounen travay — {{ just_submitted.work_skill }}{% else %}{{ just_submitted.amount|int if just_submitted.amount == just_submitted.amount|int else just_submitted.amount }} {{ just_submitted.effective_currency }} · {{ just_submitted.payment_method }}{% endif %}
+                · <span class="kz-badge kz-b-{{ just_submitted.status }}">{{ just_submitted.status }}</span>
+            </div>
+            <p style="margin:8px 0 0;font-size:13px;color:#166534">
+                Estati a se <b>{{ just_submitted.status }}</b>. Yon kontribisyon finansyè pa janm konfime
+                otomatikman — yon administratè dwe verifye prèv peman an anvan li ka konfime l.
+            </p>
+        </div>
+    </section>
+    {% endif %}
+
+    {% if tracked %}
+    <section class="kz-section" id="swivi-list">
+        <h2>📌 Swivi kontribisyon mwen</h2>
+        {% for c in tracked %}
+        <div class="kz-track">
+            <div>
+                <b style="font-family:ui-monospace,Menlo,Consolas,monospace">{{ c.reference }}</b>
+                <span class="kz-badge kz-b-{{ c.status }}">{{ c.status }}</span><br>
+                <small>
+                    {% if c.is_work %}Jounen travay — {{ c.work_skill }}{% else %}{{ c.amount }} {{ c.effective_currency }} · {{ c.payment_method }}{% endif %}
+                    · {{ c.created_at.strftime('%d/%m/%Y %H:%M') if c.created_at else '' }}
+                </small>
+            </div>
+            <div>
+                {% if c.status == 'CONFIRMED' and c.recognition_token and c.recognition_active %}
+                    <a class="kz-btn kz-btn-gold" href="{{ url_for('konstriksyon.reconnaissance', token=c.recognition_token) }}">🎉 Lyen rekonesans mwen</a>
+                {% elif c.is_work and c.status == 'WORK_PENDING' %}
+                    <a class="kz-btn kz-btn-light" href="#kontribye" onclick="kzPrefillProof('{{ c.reference }}')">📎 Ajoute prèv</a>
+                {% elif not c.is_work and c.status == 'PENDING' %}
+                    <a class="kz-btn kz-btn-light" href="#kontribye" onclick="kzPrefillProof('{{ c.reference }}')">📎 Ajoute prèv</a>
+                {% else %}
+                    <small>Estati: {{ c.status_label }}</small>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    {# ── CONTRIBUTION FORM ── #}
+    <section class="kz-section" id="kontribye">
+        <h2>🤝 Fè yon kontribisyon</h2>
+        <form method="post" action="{{ url_for('konstriksyon.contribuer') }}" enctype="multipart/form-data"
+              class="kz-form" id="kzForm" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="website" value="" style="display:none" tabindex="-1" autocomplete="off">
+
+            <div class="kz-types" role="radiogroup" aria-label="Tip kontribisyon">
+                <div class="kz-type-opt">
+                    <input type="radio" name="contribution_type" id="kzT_htg" value="money_htg" {% if request.form.get('contribution_type','money_htg') == 'money_htg' %}checked{% endif %}>
+                    <label for="kzT_htg"><b>${'Gourdes'}</b><small>HTG</small></label>
+                </div>
+                <div class="kz-type-opt">
+                    <input type="radio" name="contribution_type" id="kzT_usd" value="money_usd" {% if request.form.get('contribution_type') == 'money_usd' %}checked{% endif %}>
+                    <label for="kzT_usd"><b>Dollars</b><small>USD</small></label>
+                </div>
+                <div class="kz-type-opt">
+                    <input type="radio" name="contribution_type" id="kzT_work" value="work_day" {% if request.form.get('contribution_type') == 'work_day' %}checked{% endif %}>
+                    <label for="kzT_work"><b>🛠️ Travay</b><small>Yon jounen travay · 0 $</small></label>
+                </div>
+            </div>
+
+            <div class="kz-row2">
+                <div class="kz-field">
+                    <label for="kzFirst">Non *</label>
+                    <input type="text" id="kzFirst" name="first_name" required minlength="2" maxlength="120" autocomplete="given-name" placeholder="Egz: Jan">
+                </div>
+                <div class="kz-field">
+                    <label for="kzLast">Siyati *</label>
+                    <input type="text" id="kzLast" name="last_name" required minlength="2" maxlength="120" autocomplete="family-name" placeholder="Egz: Pòl">
+                </div>
+            </div>
+            <div class="kz-field">
+                <label for="kzPhone">Telefòn / WhatsApp *</label>
+                <input type="tel" id="kzPhone" name="phone" required placeholder="+509 4X XX XX XX" autocomplete="tel">
+            </div>
+
+            {# Money fields #}
+            <div id="kzMoneyFields">
+                <div class="kz-row2">
+                    <div class="kz-field">
+                        <label for="kzAmount">Montan * <span id="kzCurLabel" style="color:#6b7280;font-weight:700">(HTG)</span></label>
+                        <input type="number" id="kzAmount" name="amount" inputmode="decimal" step="0.01" min="2500" placeholder="2500">
+                    </div>
+                    <div class="kz-field">
+                        <label for="kzMethod">Mwayen peman *</label>
+                        <select id="kzMethod" name="payment_method">
+                            <option value="">— Chwazi yon mwayen —</option>
+                            {% for m in payment_methods %}
+                            <option value="{{ m.key }}" data-number="{{ m.number }}" data-beneficiary="{{ m.beneficiary }}" data-instructions="{{ m.instructions }}">
+                                {{ m.icon }} {{ m.label }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div id="kzSelectedMethod" class="kz-ok-box" hidden style="margin-bottom:12px">
+                    <div style="font-weight:900;color:#0b2a6f" id="kzSelName"></div>
+                    <div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:19px;font-weight:900;color:#111827;margin:4px 0" id="kzSelNumber"></div>
+                    <div style="font-size:13px;color:#374151">Benefisyè: <b id="kzSelBen"></b></div>
+                    <p style="margin:7px 0 0;font-size:13px;color:#374151;line-height:1.55" id="kzSelInstr"></p>
+                    <button type="button" class="kz-copy" style="margin-top:7px" onclick="kzCopySelected(this)">📋 Kopye nimewo a</button>
+                </div>
+                <div class="kz-field">
+                    <label for="kzProof">Prèv peman (JPG, JPEG, PNG oswa PDF · maks. {{ proof_max_mb }} MB)</label>
+                    <input type="file" id="kzProof" name="proof" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf">
+                </div>
+            </div>
+
+            {# Work fields #}
+            <div id="kzWorkFields" hidden>
+                <div class="kz-row2">
+                    <div class="kz-field">
+                        <label for="kzSkill">Metye oswa konpetans *</label>
+                        <input type="text" id="kzSkill" name="work_skill" maxlength="255" placeholder="Egz: Bòs mason, elektrisyen, pent...">
+                    </div>
+                    <div class="kz-field">
+                        <label for="kzAvail">Dat disponibilite *</label>
+                        <input type="date" id="kzAvail" name="work_availability">
+                    </div>
+                </div>
+                <p class="kz-hint" style="margin:-4px 0 10px">Pa gen okenn peman finansyè ki mande pou opsyon travay la.</p>
+            </div>
+
+            <div class="kz-field">
+                <label for="kzDesc">Deskripsyon (opsyonèl)</label>
+                <textarea id="kzDesc" name="description" rows="3" maxlength="2000" placeholder="Plis detay sou kontribisyon w oswa eksperyans ou..."></textarea>
+            </div>
+
+            <div class="kz-err" id="kzFormError" role="alert"></div>
+
+            <button type="submit" class="kz-btn kz-btn-gold" style="width:100%;justify-content:center;padding:15px;font-size:16px">
+                ✅ Voye kontribisyon an
+            </button>
+            <p class="kz-note" style="text-align:center">
+                Kontribisyon finansyè kòmanse ak estati <b>PENDING</b> epi li pa janm konfime otomatikman.
+            </p>
+        </form>
+
+        <div class="kz-ok-box" style="margin-top:14px">
+            <b>Ou pito voye prèv peman an sou WhatsApp?</b>
+            <a class="kz-btn kz-btn-blue" style="margin-top:8px" target="_blank" rel="noopener"
+               href="{{ proof_whatsapp_link }}">📲 Voye prèv la sou WhatsApp ({{ proof_whatsapp_number }})</a>
+            <p style="margin:7px 0 0;font-size:12.5px;color:#166534">
+                Mesaj ki pare a: « {{ proof_whatsapp_text }} »
+            </p>
+        </div>
+
+        <form method="post" id="kzQuickProofForm" action="" enctype="multipart/form-data" class="kz-form"
+              style="margin-top:14px;border-top:1px dashed #d1d5db;padding-top:12px" hidden>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <h3 style="margin:0 0 8px;font-size:15px;color:#0b2a6f">📎 Ajoute yon prèv pou yon dosye ki egziste</h3>
+            <div class="kz-row2">
+                <div class="kz-field">
+                    <label for="kzQPRef">Referans dosye a</label>
+                    <input type="text" id="kzQPRef" name="ref" required>
+                </div>
+                <div class="kz-field">
+                    <label for="kzQPPhone">Telefòn ki sou dosye a</label>
+                    <input type="tel" id="kzQPPhone" name="phone" required>
+                </div>
+            </div>
+            <div class="kz-field">
+                <label for="kzQPFile">Prèv konplemantè (JPG, JPEG, PNG, PDF)</label>
+                <input type="file" id="kzQPFile" name="proof" required accept=".jpg,.jpeg,.png,.pdf">
+            </div>
+            <button type="submit" class="kz-btn kz-btn-blue" style="width:100%;justify-content:center">Voye prèv la</button>
+        </form>
+    </section>
+
+    {# ── PAYMENT METHODS ── #}
+    <section class="kz-section" id="peman">
+        <h2>💳 Mwayen peman yo</h2>
+        <div class="kz-methods">
+            {% for m in payment_methods %}
+            <div class="kz-method">
+                <div class="kz-method-top">
+                    <span class="kz-method-name">{{ m.icon }} {{ m.label }}</span>
+                    <button type="button" class="kz-copy" data-copy="{{ m.number }}" onclick="kzCopy(this.dataset.copy, this)">📋 Kopye</button>
+                </div>
+                <div class="kz-method-num">{{ m.number }}</div>
+                <div class="kz-method-ben">Benefisyè: <b>{{ m.beneficiary }}</b> · {{ m.note }}</div>
+                <p style="margin:6px 0 0;font-size:12.5px;color:#4b5563;line-height:1.55">{{ m.instructions }}</p>
+            </div>
+            {% endfor %}
+        </div>
+        <p class="kz-note">Sèl mwayen peman ofisyèl yo se sa yo. Pa voye lajan bay okenn lòt moun oswa okenn lòt kont.</p>
+    </section>
+
+    {# ── STELA PREVIEW ── #}
+    <section class="kz-section" id="stela">
+        <h2>🏛️ Stèl de Rekonesans</h2>
+        <div class="kz-stela-mini">
+            <div class="kz-facade">
+                <img src="{{ url_for('static', filename=facade_static) }}"
+                     alt="Fasa ofisyèl Tanp lan — Stèl de Rekonesans" width="1280" height="720">
+            </div>
+            <h3>STÈL DE REKONESANS</h3>
+            <div class="kz-stela-sub">MÈSI POU CHAK MOUN KI KONTRIBYE</div>
+            {% if stela['items'] %}
+            <div class="kz-names" id="kzStelaMiniNames">
+                {% for c in stela['items'] %}
+                <div class="kz-name">{{ c.display_name }}</div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p style="text-align:center;color:#c7d2fe;font-size:13px;margin:8px 0">
+                Pa gen non ki konfime pou kounye a. Tout kontribisyon finansyè konfime ap parèt isit la.
+            </p>
+            {% endif %}
+        </div>
+        <div class="kz-actions" style="margin-top:12px">
+            <a class="kz-btn kz-btn-blue" href="{{ url_for('konstriksyon.stele') }}">🏛️ Konsilte stèl konplè a</a>
+        </div>
+        <p class="kz-note">Se sèlman kontribisyon finansyè ki <b>CONFIRMED</b> pa administrasyon an ki parèt sou stèl la. Kontribisyon an atant oswa rejte pa janm parèt.</p>
+    </section>
+
+    {# ── SHARE (bottom) ── #}
+    <section class="kz-section">
+        <h2>📤 Pataje evènman an</h2>
+        <p class="kz-note" style="margin-bottom:10px">Lyen piblik: <span style="font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere">{{ share_url }}</span></p>
+        <div class="kz-share">
+            <a class="kz-btn kz-btn-blue" target="_blank" rel="noopener" href="https://wa.me/?text={{ ('KONSTRIKSYON TANP LAN — Ansanm pou nou konstwi kay Bondye a. ' ~ share_url)|urlencode }}">📲 WhatsApp</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u={{ share_url|urlencode }}">📘 Facebook</a>
+            <a class="kz-btn kz-btn-light" target="_blank" rel="noopener" href="fb-messenger://share/?link={{ share_url|urlencode }}">💬 Messenger</a>
+            <button type="button" class="kz-btn kz-btn-light" onclick="kzCopy('{{ share_url }}', this)">🔗 Kopye lyen an</button>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    var SLUG = '{{ slug }}';
+    var isWork = function () { return document.getElementById('kzT_work').checked; };
+    var typeVal = function () {
+        var el = document.querySelector('input[name="contribution_type"]:checked');
+        return el ? el.value : 'money_htg';
+    };
+
+    window.kzPickType = function (val) {
+        var el = document.getElementById(val === 'work_day' ? 'kzT_work' : (val === 'money_usd' ? 'kzT_usd' : 'kzT_htg'));
+        if (el) { el.checked = true; el.dispatchEvent(new Event('change', {bubbles: true})); }
+        document.getElementById('kontribye').scrollIntoView({behavior: 'smooth'});
+    };
+
+    function syncType() {
+        var work = isWork();
+        var money = document.getElementById('kzMoneyFields');
+        var workBox = document.getElementById('kzWorkFields');
+        money.hidden = work;
+        workBox.hidden = !work;
+        document.getElementById('kzAmount').required = !work;
+        document.getElementById('kzMethod').required = !work;
+        document.getElementById('kzSkill').required = work;
+        document.getElementById('kzAvail').required = work;
+        var usd = document.getElementById('kzT_usd').checked;
+        var amt = document.getElementById('kzAmount');
+        var min = usd ? 20 : 2500;
+        amt.min = min;
+        document.getElementById('kzCurLabel').textContent = usd ? '(USD)' : '(HTG)';
+        document.getElementById('kzAmount').placeholder = usd ? '20' : '2500';
+    }
+    document.querySelectorAll('input[name="contribution_type"]').forEach(function (r) {
+        r.addEventListener('change', syncType);
+    });
+    syncType();
+
+    var methodSel = document.getElementById('kzMethod');
+    methodSel.addEventListener('change', function () {
+        var opt = methodSel.options[methodSel.selectedIndex];
+        var box = document.getElementById('kzSelectedMethod');
+        if (!opt || !opt.value) { box.hidden = true; return; }
+        document.getElementById('kzSelName').textContent = opt.textContent.trim();
+        document.getElementById('kzSelNumber').textContent = opt.dataset.number || '';
+        document.getElementById('kzSelBen').textContent = opt.dataset.beneficiary || '';
+        document.getElementById('kzSelInstr').textContent = opt.dataset.instructions || '';
+        box.hidden = false;
+    });
+
+    window.kzCopy = function (text, btn) {
+        function done() {
+            if (!btn) return;
+            var old = btn.textContent;
+            btn.textContent = '✅ Kopye!';
+            setTimeout(function () { btn.textContent = old; }, 1800);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function () { window.prompt('Kopye:', text); });
+        } else { window.prompt('Kopye:', text); }
+    };
+    window.kzCopySelected = function (btn) {
+        window.kzCopy(document.getElementById('kzSelNumber').textContent, btn);
+    };
+
+    // Client-side minimum check (the backend enforces it again, strictly).
+    document.getElementById('kzForm').addEventListener('submit', function (ev) {
+        var err = document.getElementById('kzFormError');
+        err.style.display = 'none'; err.textContent = '';
+        function fail(msg) { ev.preventDefault(); err.textContent = msg; err.style.display = 'block'; err.scrollIntoView({behavior:'smooth', block:'center'}); }
+        var first = document.getElementById('kzFirst').value.trim();
+        var last = document.getElementById('kzLast').value.trim();
+        var phone = document.getElementById('kzPhone').value.trim();
+        if (first.length < 2 || last.length < 2) return fail('Non ak siyati obligatwa (2 karaktè minimòm).');
+        if (phone.replace(/\D/g, '').length < 7) return fail('Antre yon nimewo telefòn ki valab.');
+        if (isWork()) {
+            if (!document.getElementById('kzSkill').value.trim()) return fail('Metye oswa konpetans ou obligatwa.');
+            if (!document.getElementById('kzAvail').value) return fail('Chwazi dat disponibilite w.');
+        } else {
+            var usd = document.getElementById('kzT_usd').checked;
+            var min = usd ? 20 : 2500;
+            var amtEl = document.getElementById('kzAmount');
+            var amt = parseFloat(amtEl.value);
+            if (isNaN(amt) || amt < min) { ev.preventDefault(); amtEl.focus(); return; }
+            if (!methodSel.value) { ev.preventDefault(); methodSel.focus(); return; }
+        }
+        var proof = document.getElementById('kzProof');
+        if (proof.files && proof.files.length) {
+            var f = proof.files[0];
+            if (f.size > {{ proof_max_mb }} * 1024 * 1024) return fail('Prèv la twò gwo (maksimòm {{ proof_max_mb }} MB).');
+            var ext = (f.name.split('.').pop() || '').toLowerCase();
+            if (['jpg','jpeg','png','pdf'].indexOf(ext) === -1) return fail('Fòma prèv la dwe JPG, JPEG, PNG oswa PDF.');
+        }
+    });
+
+    // Share panel toggle
+    var sp = document.getElementById('kzShareOpen'), panel = document.getElementById('kzSharePanel');
+    if (sp && panel) sp.addEventListener('click', function () { panel.hidden = !panel.hidden; if (!panel.hidden) panel.scrollIntoView({behavior:'smooth'}); });
+
+    // Quick supplementary proof form
+    window.kzPrefillProof = function (ref) {
+        var f = document.getElementById('kzQuickProofForm');
+        f.hidden = false;
+        document.getElementById('kzQPRef').value = ref;
+        f.scrollIntoView({behavior:'smooth', block:'center'});
+        document.getElementById('kzQPPhone').focus();
+    };
+    (function () {
+        var qf = document.getElementById('kzQuickProofForm');
+        qf.addEventListener('submit', function () {
+            var ref = encodeURIComponent(document.getElementById('kzQPRef').value.trim());
+            qf.action = '/events/' + SLUG + '/konstribisyon/' + ref + '/prev';
+        });
+    })();
+
+    // Share analytics (reuse existing EVÈNMAN share counter table)
+    document.querySelectorAll('.kz-share a, .kz-share button').forEach(function (el) {
+        el.addEventListener('click', function () {
+            var ch = el.getAttribute('data-ch') || 'link';
+            try {
+                fetch('/events/' + SLUG + '/shares', {
+                    method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}'},
+                    body: JSON.stringify({channel: ch})
+                });
+            } catch (e) {}
+        });
+        var txt = (el.textContent || '').toLowerCase();
+        el.setAttribute('data-ch', txt.indexOf('whatsapp') >= 0 ? 'whatsapp' : txt.indexOf('facebook') >= 0 ? 'facebook' : txt.indexOf('messenger') >= 0 ? 'messenger' : 'copy');
+    });
+
+    // Live counters refresh
+    function refreshStats() {
+        fetch('/events/' + SLUG + '/stele.json', {headers: {'Accept': 'application/json'}})
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d || !d.stats) return;
+                var s = d.stats;
+                var map = {
+                    financial_contributors: s.financial_contributors,
+                    total_htg: Math.round(s.total_htg).toLocaleString('fr-FR').replace(/\u202f/g, ' ') + ' HTG',
+                    total_usd: Number(s.total_usd).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' USD',
+                    work_days_completed: s.work_days_completed,
+                    stela_names: s.stela_names
+                };
+                Object.keys(map).forEach(function (k) {
+                    var el = document.querySelector('[data-kz="' + k + '"]');
+                    if (el) el.textContent = map[k];
+                });
+            }).catch(function () {});
+    }
+    setInterval(function () { if (!document.hidden) refreshStats(); }, 30000);
+})();
+</script>
+{% endblock %}

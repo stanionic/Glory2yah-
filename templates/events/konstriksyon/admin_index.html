@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+{% block title %}Admin — KONSTRIKSYON TANP LAN | Glory2YahPub{% endblock %}
+
+{% block extra_css %}
+<style>
+    :root { --ka-blue:#0b2a6f; --ka-blue-2:#1d4ed8; --ka-gold:#f5b301; --ka-ink:#111827; --ka-mut:#6b7280; --ka-line:#e5e7eb; }
+    .ka-wrap { max-width: 1180px; margin: 0 auto; padding: 84px 14px 110px; }
+    .ka-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; justify-content: space-between; margin-bottom: 14px; }
+    .ka-head h1 { margin: 0; font-size: clamp(21px, 4vw, 28px); font-weight: 900; color: var(--ka-blue); }
+    .ka-head p { margin: 4px 0 0; font-size: 13px; color: var(--ka-mut); }
+    .ka-crumb { font-size: 12.5px; color: var(--ka-mut); font-weight: 700; margin-bottom: 8px; }
+    .ka-crumb a { color: var(--ka-blue-2); text-decoration: none; }
+    .ka-btn { display: inline-flex; align-items: center; gap: 6px; padding: 10px 15px; border-radius: 10px; font-weight: 800; font-size: 13px; text-decoration: none; border: 0; cursor: pointer; line-height: 1.2; }
+    .ka-btn-blue { background: var(--ka-blue-2); color: #fff; }
+    .ka-btn-gold { background: var(--ka-gold); color: #1f1300; }
+    .ka-btn-green { background: #16a34a; color: #fff; }
+    .ka-btn-red { background: #dc2626; color: #fff; }
+    .ka-btn-light { background: #fff; color: var(--ka-blue); border: 1.5px solid #dbe3f4; }
+    .ka-btn-sm { padding: 7px 11px; font-size: 12px; border-radius: 8px; }
+    .ka-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px; margin-bottom: 14px; }
+    .ka-stat { background: linear-gradient(180deg,#f8faff,#eef3ff); border: 1px solid #dbe3f4; border-radius: 13px; padding: 11px 8px; text-align: center; text-decoration: none; color: inherit; display: block; }
+    .ka-stat b { display: block; font-size: 22px; color: var(--ka-blue); font-weight: 900; line-height: 1.1; }
+    .ka-stat span { font-size: 10.5px; color: var(--ka-mut); font-weight: 800; text-transform: uppercase; letter-spacing: .3px; }
+    .ka-stat.ka-active { border-color: var(--ka-gold); box-shadow: 0 0 0 3px rgba(245,179,1,.22); }
+    .ka-card { background: #fff; border: 1px solid var(--ka-line); border-radius: 16px; padding: 15px; margin-bottom: 16px; box-shadow: 0 2px 10px rgba(15,23,42,.04); }
+    .ka-card h2 { margin: 0 0 11px; font-size: 17px; color: var(--ka-blue); font-weight: 900; }
+    .ka-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px; align-items: end; }
+    .ka-field label { display: block; font-size: 11.5px; font-weight: 800; color: #374151; margin-bottom: 4px; }
+    .ka-field input, .ka-field select, .ka-field textarea { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1.5px solid #d1d5db; border-radius: 9px; font-size: 13.5px; background: #fff; color: var(--ka-ink); }
+    .ka-filter-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 11px; }
+    .ka-table-wrap { overflow-x: auto; border: 1px solid var(--ka-line); border-radius: 12px; }
+    table.ka-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 860px; }
+    .ka-table th { background: #0b2a6f; color: #fff; text-align: left; padding: 9px 10px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .3px; white-space: nowrap; }
+    .ka-table td { padding: 9px 10px; border-top: 1px solid #eef1f6; vertical-align: top; }
+    .ka-table tr:nth-child(even) td { background: #fafbff; }
+    .ka-ref { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; font-size: 12.5px; color: var(--ka-blue); text-decoration: none; white-space: nowrap; }
+    .ka-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 900; letter-spacing: .3px; white-space: nowrap; }
+    .ka-b-PENDING, .ka-b-WORK_PENDING { background: #fef3c7; color: #92400e; }
+    .ka-b-CONFIRMED, .ka-b-WORK_CONFIRMED { background: #dcfce7; color: #166534; }
+    .ka-b-REJECTED { background: #fee2e2; color: #991b1b; }
+    .ka-b-test { background: #e0e7ff; color: #3730a3; }
+    .ka-b-pending { background: #fef3c7; color: #92400e; }
+    .ka-b-sent { background: #dcfce7; color: #166534; }
+    .ka-b-failed { background: #fee2e2; color: #991b1b; }
+    .ka-b-unread { background: #dbeafe; color: #1e40af; }
+    .ka-b-read { background: #f3f4f6; color: #4b5563; }
+    .ka-mut { color: var(--ka-mut); font-size: 12px; }
+    .ka-pagination { display: flex; gap: 7px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+    .ka-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .ka-notif { border: 1px solid var(--ka-line); border-radius: 11px; padding: 10px 11px; margin-bottom: 8px; background: #fff; }
+    .ka-notif.ka-unread { background: #eff6ff; border-color: #bfdbfe; }
+    .ka-notif-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 3px; }
+    .ka-notif b { font-size: 13px; color: var(--ka-ink); }
+    .ka-notif p { margin: 3px 0 0; font-size: 12.5px; color: #374151; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+    .ka-notif-actions { margin-top: 7px; display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+    .ka-empty { text-align: center; color: var(--ka-mut); font-size: 13px; padding: 18px 8px; margin: 0; }
+    .ka-wa { border-radius: 12px; padding: 10px 12px; font-size: 13px; font-weight: 700; margin-bottom: 10px; line-height: 1.5; }
+    .ka-wa-ok { background: #f0fdf4; border: 1px solid #86efac; color: #166534; }
+    .ka-wa-off { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .ka-outbox-row { border: 1px solid var(--ka-line); border-radius: 10px; padding: 8px 10px; margin-bottom: 7px; font-size: 12.5px; }
+    .ka-outbox-row .ka-err { color: #991b1b; font-size: 11.5px; overflow-wrap: anywhere; }
+    @media (max-width: 520px) { .ka-wrap { padding-top: 78px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ka-wrap">
+    <div class="ka-crumb">
+        <a href="{{ url_for('admin.dashboard') }}">Panno Administratè</a> ›
+        <a href="{{ url_for('events.index') }}">EVÈNMAN</a> ›
+        <span>KONSTRIKSYON TANP LAN</span>
+    </div>
+    <div class="ka-head">
+        <div>
+            <h1>🏗️ KONSTRIKSYON TANP LAN — Jesyon Kontribisyon</h1>
+            <p>Verifye prèv peman yo epi konfime oswa rejte chak kontribisyon manyèlman. Okenn kontribisyon finansyè pa janm konfime otomatikman.</p>
+        </div>
+        <div class="ka-filter-actions" style="margin-top:0">
+            <a class="ka-btn ka-btn-light" href="{{ url_for('konstriksyon.index') }}" target="_blank" rel="noopener">🌐 Wè paj piblik la</a>
+            <a class="ka-btn ka-btn-light" href="{{ url_for('konstriksyon.stele') }}" target="_blank" rel="noopener">🏛️ Wè stèl la</a>
+        </div>
+    </div>
+
+    {# ── STATUS COUNTERS ── #}
+    <div class="ka-cards">
+        <a class="ka-stat {% if not filters['status'] %}ka-active{% endif %}"
+           href="{{ url_for('admin_konstriksyon.admin_index') }}">
+            <b>{{ counts['TOTAL'] }}</b><span>Tout</span>
+        </a>
+        {% for st in all_statuses %}
+        <a class="ka-stat {% if filters['status'] == st %}ka-active{% endif %}"
+           href="{{ url_for('admin_konstriksyon.admin_index', status=st) }}">
+            <b>{{ counts[st] }}</b><span>{{ st }}</span>
+        </a>
+        {% endfor %}
+    </div>
+
+    {# ── FILTERS ── #}
+    <div class="ka-card">
+        <h2>🔎 Filtè</h2>
+        <form method="get" action="{{ url_for('admin_konstriksyon.admin_index') }}">
+            <div class="ka-filters">
+                <div class="ka-field">
+                    <label for="fq">Rechèch (referans / non)</label>
+                    <input type="text" id="fq" name="q" value="{{ filters['q'] }}" placeholder="Egz: KONTRIB- ou TEST">
+                </div>
+                <div class="ka-field">
+                    <label for="fstatus">Estati</label>
+                    <select id="fstatus" name="status">
+                        <option value="">— Tout —</option>
+                        {% for st in all_statuses %}
+                        <option value="{{ st }}" {% if filters['status'] == st %}selected{% endif %}>{{ st }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="ka-field">
+                    <label for="ftype">Tip</label>
+                    <select id="ftype" name="type">
+                        <option value="">— Tout —</option>
+                        {% for t in all_types %}
+                        <option value="{{ t }}" {% if filters['type'] == t %}selected{% endif %}>{{ t }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="ka-field">
+                    <label for="fcur">Devise</label>
+                    <select id="fcur" name="currency">
+                        <option value="">— Tout —</option>
+                        <option value="HTG" {% if filters['currency'] == 'HTG' %}selected{% endif %}>HTG</option>
+                        <option value="USD" {% if filters['currency'] == 'USD' %}selected{% endif %}>USD</option>
+                    </select>
+                </div>
+                <div class="ka-field">
+                    <label for="fmethod">Mwayen peman</label>
+                    <select id="fmethod" name="method">
+                        <option value="">— Tout —</option>
+                        {% for m in payment_methods %}
+                        <option value="{{ m.key }}" {% if filters['method'] == m.key %}selected{% endif %}>{{ m.icon }} {{ m.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="ka-field">
+                    <label for="ffrom">Soti nan dat</label>
+                    <input type="date" id="ffrom" name="date_from" value="{{ filters['date_from'] }}">
+                </div>
+                <div class="ka-field">
+                    <label for="fto">Rive nan dat</label>
+                    <input type="date" id="fto" name="date_to" value="{{ filters['date_to'] }}">
+                </div>
+            </div>
+            <div class="ka-filter-actions">
+                <button type="submit" class="ka-btn ka-btn-blue">🔎 Filtre</button>
+                <a class="ka-btn ka-btn-light" href="{{ url_for('admin_konstriksyon.admin_index') }}">↺ Reyinisyalize</a>
+                <a class="ka-btn ka-btn-green"
+                   href="{{ url_for('admin_konstriksyon.export', fmt='excel', q=filters['q'], status=filters['status'], currency=filters['currency'], method=filters['method'], type=filters['type'], date_from=filters['date_from'], date_to=filters['date_to']) }}">📊 Export Excel</a>
+                <a class="ka-btn ka-btn-red"
+                   href="{{ url_for('admin_konstriksyon.export', fmt='pdf', q=filters['q'], status=filters['status'], currency=filters['currency'], method=filters['method'], type=filters['type'], date_from=filters['date_from'], date_to=filters['date_to']) }}">📄 Export PDF</a>
+            </div>
+        </form>
+    </div>
+
+    {# ── LIST ── #}
+    <div class="ka-card">
+        <h2>📋 Kontribisyon yo — {{ pagination.total }} dosye</h2>
+        <div class="ka-table-wrap">
+            <table class="ka-table">
+                <thead>
+                    <tr>
+                        <th>Referans</th>
+                        <th>Kontribitè</th>
+                        <th>Tip</th>
+                        <th>Montan</th>
+                        <th>Mwayen</th>
+                        <th>Estati</th>
+                        <th>Dat</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for c in pagination.items %}
+                    <tr>
+                        <td>
+                            <a class="ka-ref" href="{{ url_for('admin_konstriksyon.detail', contribution_id=c.id) }}">{{ c.reference }}</a>
+                            {% if c.is_test %}<br><span class="ka-badge ka-b-test">TEST</span>{% endif %}
+                        </td>
+                        <td>
+                            <b>{{ c.full_name }}</b><br>
+                            <span class="ka-mut">{{ c.phone }}</span>
+                        </td>
+                        <td>{{ c.contribution_type }}</td>
+                        <td>
+                            {% if c.is_work %}
+                                <span class="ka-mut">Travay · 0</span>
+                            {% else %}
+                                <b>{{ '{:,.2f}'.format(c.amount|float).rstrip('0').rstrip('.') if c.amount is not none else '—' }}</b> {{ c.effective_currency or '' }}
+                            {% endif %}
+                        </td>
+                        <td>{{ c.payment_method or '—' }}</td>
+                        <td><span class="ka-badge ka-b-{{ c.status }}">{{ c.status }}</span></td>
+                        <td>{{ c.created_at.strftime('%d/%m/%Y %H:%M') if c.created_at else '—' }}</td>
+                        <td>
+                            <a class="ka-btn ka-btn-blue ka-btn-sm" href="{{ url_for('admin_konstriksyon.detail', contribution_id=c.id) }}">Wè dosye</a>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="8"><p class="ka-empty">Pa gen kontribisyon ki matche ak filtè yo.</p></td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if pagination.pages > 1 %}
+        <div class="ka-pagination">
+            {% if pagination.has_prev %}
+            <a class="ka-btn ka-btn-light ka-btn-sm"
+               href="{{ url_for('admin_konstriksyon.admin_index', page=pagination.prev_num, q=filters['q'], status=filters['status'], currency=filters['currency'], method=filters['method'], type=filters['type'], date_from=filters['date_from'], date_to=filters['date_to']) }}">← Anvan</a>
+            {% endif %}
+            <span class="ka-mut">Paj {{ pagination.page }} / {{ pagination.pages }}</span>
+            {% if pagination.has_next %}
+            <a class="ka-btn ka-btn-light ka-btn-sm"
+               href="{{ url_for('admin_konstriksyon.admin_index', page=pagination.next_num, q=filters['q'], status=filters['status'], currency=filters['currency'], method=filters['method'], type=filters['type'], date_from=filters['date_from'], date_to=filters['date_to']) }}">Apre →</a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+
+    {# ── NOTIFICATIONS / WHATSAPP ── #}
+    <div class="ka-grid2">
+        <div class="ka-card" id="notifications">
+            <h2>🔔 Notifikasyon admin yo
+                {% if unread_notifications %}<span class="ka-badge ka-b-unread">{{ unread_notifications }} pa li</span>{% endif %}
+            </h2>
+            {% for n in notifications %}
+            <div class="ka-notif {% if not n.is_read %}ka-unread{% endif %}">
+                <div class="ka-notif-top">
+                    <b>{{ n.icon or '🔔' }} {{ n.title or n.type }}</b>
+                    <span class="ka-badge {% if n.is_read %}ka-b-read{% else %}ka-b-unread{% endif %}">{% if n.is_read %}Li{% else %}PA LI{% endif %}</span>
+                </div>
+                <p>{{ n.message }}</p>
+                <div class="ka-notif-actions">
+                    <span class="ka-mut">{{ n.created_at.strftime('%d/%m/%Y %H:%M') if n.created_at else '' }}</span>
+                    {% if n.url %}
+                    <a class="ka-btn ka-btn-light ka-btn-sm" href="{{ n.url }}">Ouvri dosye a</a>
+                    {% endif %}
+                    {% if not n.is_read %}
+                    <form method="post" action="{{ url_for('admin_konstriksyon.mark_notification_read', notification_id=n.id) }}" style="margin:0">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="ka-btn ka-btn-blue ka-btn-sm">✓ Make li</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
+            <p class="ka-empty">Pa gen notifikasyon KONSTRIKSYON pou kounye a.</p>
+            {% endfor %}
+        </div>
+
+        <div class="ka-card" id="whatsapp">
+            <h2>📲 WhatsApp admin ({{ admin_whatsapp }})</h2>
+            {% if whatsapp and whatsapp.providers %}
+            <div class="ka-wa ka-wa-ok">
+                ✅ Provider konfigire: <b>{{ whatsapp.providers|join(', ') }}</b>.
+                {% if whatsapp.last_provider %}Dènye provider ki aksepte: {{ whatsapp.last_provider }}.{% endif %}
+                <br><small>HTTP 2xx vle di provider la aksepte mesaj la — se pa yon prèv livrezon imèn.</small>
+            </div>
+            {% else %}
+            <div class="ka-wa ka-wa-off">
+                ⚠️ Pa gen okenn provider WhatsApp ki konfigire pou kounye a.
+                Notifikasyon yo rete anrejistre nan baz done a epi nan fichye outbox la
+                (yo ap voye lè yon provider ap konfigire epi ou klika « Relanse »).
+                Konfigire `CALLMEBOT_APIKEY` oswa `ULTRAMSG_INSTANCE_ID` + `ULTRAMSG_TOKEN`
+                oswa `WHATSAPP_CLOUD_TOKEN` + `WHATSAPP_CLOUD_PHONE_ID` oswa `WHATSAPP_ALERT_WEBHOOK_URL` nan `.env`.
+            </div>
+            {% endif %}
+            <p style="margin:0 0 10px;font-size:13px">
+                <b>Outbox:</b>
+                <span class="ka-badge ka-b-pending">{{ outbox_pending }} an atant</span>
+                <span class="ka-badge ka-b-failed">{{ outbox_failed }} echwe</span>
+            </p>
+            <form method="post" action="{{ url_for('admin_konstriksyon.retry_alerts') }}" style="margin:0 0 10px">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="ka-btn ka-btn-gold ka-btn-sm">🔄 Relanse mesaj an atant yo</button>
+            </form>
+            {% for o in outbox_recent %}
+            <div class="ka-outbox-row">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+                    <b>{{ o.event_type }}</b>
+                    <span class="ka-badge ka-b-{{ o.status }}">{{ o.status }}</span>
+                </div>
+                <div class="ka-mut">
+                    {{ o.phone }} · {{ o.attempts }} esè ·
+                    {{ o.created_at.strftime('%d/%m/%Y %H:%M') if o.created_at else '' }}
+                    {% if o.provider %} · provider: {{ o.provider }}{% endif %}
+                    {% if o.status == 'sent' %}<br>Aksepte pa provider la (pa prèv livrezon imèn).{% endif %}
+                </div>
+                {% if o.last_error %}<div class="ka-err">Dènye erè: {{ o.last_error }}</div>{% endif %}
+            </div>
+            {% else %}
+            <p class="ka-empty">Pa gen okenn mesaj nan outbox la.</p>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

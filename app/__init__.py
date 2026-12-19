@@ -610,6 +610,11 @@ def create_app(config_name=None):
             EventMedia, EventRegion, EventCoordinator, EventParticipant,
             EventOrganization, seed_events,
         )
+        # KONSTRIKSYON TANP LAN - additive EVENMAN sub-section tables
+        from app.models.konstriksyon import (  # noqa: F401
+            KonstriksyonContribution, KonstriksyonStatusHistory,
+            KonstriksyonProofFile, KonstriksyonAlertOutbox,
+        )
 
         # =====================================================================
         # JERE BIZNIS MODULE - isolated offline-first vitrines (co-admin roles)
@@ -2122,6 +2127,21 @@ def register_blueprints(app):
         app.logger.info('Registered EVENTS blueprint at /events (+ /admin/events)')
     except Exception as e:
         app.logger.warning(f"Could not register EVENTS blueprint: {e}")
+
+    # Register KONSTRIKSYON TANP LAN (EVENMAN sub-section: /events/konstriksyon-tanp-lan)
+    try:
+        from app.routes.konstriksyon import (
+            konstriksyon_bp, admin_konstriksyon_bp,
+        )
+        if konstriksyon_bp.name not in app.blueprints:
+            app.register_blueprint(konstriksyon_bp)
+        if admin_konstriksyon_bp.name not in app.blueprints:
+            app.register_blueprint(admin_konstriksyon_bp)
+        app.logger.info(
+            'Registered KONSTRIKSYON TANP LAN at /events/konstriksyon-tanp-lan '
+            '(+ /admin/events/konstriksyon)')
+    except Exception as e:
+        app.logger.warning(f"Could not register KONSTRIKSYON TANP LAN blueprint: {e}")
     
     # Register PWA blueprint
     try:

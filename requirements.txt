@@ -30,3 +30,5 @@ segno==1.6.1
 # It was imported at runtime but never declared, so on a clean install (Render) every
 # alert was silently skipped with "requests unavailable".
 requests>=2.32.3,<3
+openpyxl>=3.1,<4               # KONSTRIKSYON TANP LAN admin export (Excel)
+reportlab>=4.0,<5              # KONSTRIKSYON TANP LAN admin export (PDF)
