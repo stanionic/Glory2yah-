@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'edit' %}Modifye sèvis{% else %}Nouvo sèvis{% endif %} — Admin Glory2YahPub{% endblock %}
+
+{% block content %}
+<style>
+.asf-wrap { max-width: 820px; margin: 0 auto; padding: 88px 16px 120px; }
+.asf-card { background: #fff; border: 1.5px solid #e5ebff; border-radius: 22px; padding: 24px; box-shadow: 0 12px 32px rgba(15, 35, 95, .08); }
+.asf-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 2px solid #f1f5ff; }
+.asf-title { margin: 0; font-size: 22px; font-weight: 900; color: #0b1f4b; }
+.asf-sub { margin: 4px 0 0; color: #5b6b8c; font-size: 13px; font-weight: 600; }
+.asf-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 16px; margin-bottom: 14px; }
+.asf-field { display: flex; flex-direction: column; gap: 6px; }
+.asf-field.full { grid-column: 1 / -1; }
+.asf-label { font-size: 13px; font-weight: 800; color: #0b1f4b; }
+.asf-label small { display: block; font-weight: 600; color: #64748b; font-size: 11.5px; margin-top: 3px; }
+.asf-input, .asf-textarea { padding: 12px 14px; border-radius: 13px; border: 2px solid #e2e8ff; background: #fbfcff; color: #0b1f4b; font-size: 14px; font-weight: 700; font-family: inherit; }
+.asf-input:focus, .asf-textarea:focus { outline: none; border-color: #3b5bdb; background: #fff; box-shadow: 0 0 0 4px rgba(59, 91, 219, .12); }
+.asf-textarea { min-height: 78px; resize: vertical; }
+.asf-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.asf-check { display: flex; align-items: center; gap: 10px; background: #f8faff; border: 1.5px solid #e2e8ff; border-radius: 13px; padding: 12px 14px; }
+.asf-check input { width: 18px; height: 18px; accent-color: #0b2a6f; }
+.asf-check label { font-size: 13.5px; font-weight: 800; color: #0b1f4b; }
+.asf-check small { display: block; color: #64748b; font-weight: 600; font-size: 11.5px; margin-top: 2px; }
+.asf-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 20px; padding-top: 16px; border-top: 2px solid #f1f5ff; }
+.asf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 16px; border-radius: 14px; border: none; text-decoration: none; font-weight: 800; font-size: 14px; cursor: pointer; }
+.asf-btn-primary { background: linear-gradient(135deg, #002366, #0b2e8a); color: #fff; box-shadow: 0 8px 22px rgba(0,35,102,.24); }
+.asf-btn-ghost { background: #eef2ff; color: #0b2a6f; border: 1.5px solid #dbe3ff; }
+@media (max-width: 640px) {
+  .asf-wrap { padding: 78px 12px 110px; }
+  .asf-card { padding: 18px 15px; border-radius: 18px; }
+  .asf-actions { justify-content: stretch; }
+  .asf-actions .asf-btn { flex: 1; }
+}
+</style>
+
+<div class="asf-wrap">
+    <div class="asf-card">
+        <div class="asf-head">
+            <div>
+                <h2 class="asf-title">{% if mode == 'edit' %}✏️ Modifye sèvis{% else %}➕ Nouvo sèvis{% endif %}</h2>
+                <p class="asf-sub">{% if mode == 'edit' %}Mete ajou enfòmasyon sèvis « {{ form.name }} ».{% else %}Ajoute yon nouvo sèvis nan meni « Sèvis yo ».{% endif %}</p>
+            </div>
+            <a href="{{ url_for('admin_services.index') }}" class="asf-btn asf-btn-ghost">← Lis Sèvis yo</a>
+        </div>
+
+        <form method="POST"
+              action="{% if mode == 'edit' %}{{ url_for('admin_services.edit', item_id=item.id) }}{% else %}{{ url_for('admin_services.create') }}{% endif %}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+            <div class="asf-row">
+                <div class="asf-field">
+                    <label class="asf-label" for="key">Klè (idantifyan inik)
+                        <small>Miniskil, chif, "-" oswa "_" — egzanp: mache, gadematch</small>
+                    </label>
+                    <input class="asf-input asf-mono" id="key" name="key" type="text" maxlength="64"
+                           value="{{ form.key }}" required pattern="[a-z0-9][a-z0-9_-]{1,63}">
+                </div>
+                <div class="asf-field">
+                    <label class="asf-label" for="name">Non sèvis la
+                        <small>Non ki parèt sou kat la ak nan admin an</small>
+                    </label>
+                    <input class="asf-input" id="name" name="name" type="text" maxlength="120"
+                           value="{{ form.name }}" required>
+                </div>
+            </div>
+
+            <div class="asf-row">
+                <div class="asf-field">
+                    <label class="asf-label" for="icon">Ikòn (emoji)
+                        <small>Yon sèl emoji oswa kèk karaktè (16 maks)</small>
+                    </label>
+                    <input class="asf-input" id="icon" name="icon" type="text" maxlength="16"
+                           value="{{ form.icon }}">
+                </div>
+                <div class="asf-field">
+                    <label class="asf-label" for="href">Lyen entèn (href)
+                        <small>Dwe kòmanse ak "/" — pa gen "//" oswa konplè URL</small>
+                    </label>
+                    <input class="asf-input asf-mono" id="href" name="href" type="text" maxlength="255"
+                           value="{{ form.href }}" required placeholder="/chemen">
+                </div>
+            </div>
+
+            <div class="asf-row">
+                <div class="asf-field full">
+                    <label class="asf-label" for="description">Deskripsyon kout
+                        <small>Opsyonèl — parèt anba non sèvis la (255 karaktè maks)</small>
+                    </label>
+                    <textarea class="asf-textarea" id="description" name="description" maxlength="255"
+                              rows="3">{{ form.description }}</textarea>
+                </div>
+            </div>
+
+            <div class="asf-row">
+                <div class="asf-field">
+                    <label class="asf-label" for="sort_order">Lòd parèt
+                        <small>Nonm pi piti a parèt anvan (default 100)</small>
+                    </label>
+                    <input class="asf-input asf-mono" id="sort_order" name="sort_order" type="number"
+                           min="-9999" max="9999" value="{{ form.sort_order }}">
+                </div>
+                <div class="asf-field" style="justify-content:flex-end">
+                    <div class="asf-check">
+                        <input type="checkbox" id="is_active" name="is_active" {% if form.is_active %}checked{% endif %}>
+                        <label for="is_active">Aktif (vizib nan meni « Sèvis yo »)
+                            <small>Dezaktive = kache pou piblik la, men li rete nan admin an</small>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            {% if mode == 'edit' and item %}
+            <p class="asf-sub" style="margin-top:6px">
+                Dènye mizajou: {{ item.updated_at.strftime('%Y-%m-%d %H:%M') if item.updated_at else '—' }}
+                {% if item.updated_by %}· pa {{ item.updated_by }}{% endif %}
+            </p>
+            {% endif %}
+
+            <div class="asf-actions">
+                <a href="{{ url_for('admin_services.index') }}" class="asf-btn asf-btn-ghost">Anile</a>
+                <button type="submit" class="asf-btn asf-btn-primary">
+                    {% if mode == 'edit' %}💾 Sove chanjman yo{% else %}✅ Kreye sèvis la{% endif %}
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

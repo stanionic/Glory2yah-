@@ -1,6 +1,30 @@
 {% extends "base.html" %}
 
 {% block content %}
+<style>
+.as-dash-card { background:#fff; border:1.5px solid #e5ebff; border-radius:20px; padding:20px; margin-bottom:22px; box-shadow:0 8px 22px rgba(15,35,95,.06); }
+.as-dash-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; padding-bottom:12px; border-bottom:2px solid #f1f5ff; }
+.as-dash-head h3 { margin:0; font-size:18px; font-weight:900; color:#0b1f4b; }
+.as-dash-head p { margin:3px 0 0; font-size:12.5px; color:#5b6b8c; font-weight:600; }
+.as-dash-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(235px,1fr)); gap:12px; }
+.as-dash-tile { display:flex; flex-direction:column; gap:8px; border:1.5px solid #e2e8ff; border-radius:15px; padding:13px 14px; background:linear-gradient(180deg,#fbfcff,#f5f8ff); }
+.as-dash-tile.off { background:#f8fafc; border-style:dashed; opacity:.86; }
+.as-dash-tile-top { display:flex; align-items:center; gap:9px; }
+.as-dash-ico { width:36px; height:36px; border-radius:11px; background:#e8edff; display:flex; align-items:center; justify-content:center; font-size:19px; flex:0 0 auto; }
+.as-dash-name { font-size:14px; font-weight:900; color:#0b1f4b; line-height:1.2; }
+.as-dash-pill { display:inline-block; font-size:10.5px; font-weight:900; border-radius:999px; padding:2px 7px; margin-left:4px; vertical-align:middle; }
+.as-dash-pill.on { background:#dcfce7; color:#166534; }
+.as-dash-pill.off { background:#fee2e2; color:#991b1b; }
+.as-dash-desc { font-size:12px; color:#475569; font-weight:600; margin:0; }
+.as-dash-href { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:#0b2a6f; background:#fff; border:1px solid #e2e8ff; border-radius:8px; padding:5px 8px; word-break:break-all; }
+.as-dash-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:auto; padding-top:2px; }
+.as-dash-btn { text-decoration:none; font-size:11.5px; font-weight:800; border-radius:9px; padding:6px 10px; border:1.5px solid transparent; }
+.as-dash-btn.edit { background:#eef2ff; color:#0b2a6f; border-color:#dbe3ff; }
+.as-dash-btn.open { background:#ecfdf5; color:#065f46; border-color:#bbf7d0; }
+.as-dash-more { text-decoration:none; font-size:12.5px; font-weight:800; color:#0b2a6f; background:#eef2ff; border:1.5px solid #dbe3ff; border-radius:11px; padding:8px 12px; }
+@media (max-width:640px){ .as-dash-grid{ grid-template-columns:1fr; } .as-dash-card{ padding:16px 13px; } }
+</style>
+
 <div class="admin-page">
     <div class="admin-container">
         <div class="admin-header">
@@ -11,6 +35,10 @@
         </div>
 
         <div class="admin-quick-links">
+            <a href="{{ url_for('admin_services.index') }}" class="admin-quick-link"
+               style="border:2px solid #0ea5e9">
+                <i class="fas fa-layer-group"></i> 🚀 Jere Sèvis yo (CRUD)
+            </a>
             <a href="{{ url_for('admin_konstriksyon.admin_index') }}" class="admin-quick-link"
                style="border:2px solid #0b2a6f">
                 <i class="fas fa-church"></i> 🏗️ KONSTRIKSYON TANP LAN
@@ -58,6 +86,48 @@
             <a href="{{ url_for('delivery.my_deliveries') }}" class="admin-quick-link">
                 <i class="fas fa-truck"></i> Livrezon
             </a>
+        </div>
+
+        <div class="as-dash-card" id="adminServicesSection">
+            <div class="as-dash-head">
+                <div>
+                    <h3>🚀 Sèvis yo — Jere Katab Sèvis yo</h3>
+                    <p>Tout sèvis ki parèt nan meni « Sèvis yo » — modifye, aktive/dezaktive oswa efase yo.</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <a href="{{ url_for('admin_services.create') }}" class="as-dash-more">➕ Nouvo sèvis</a>
+                    <a href="{{ url_for('admin_services.index') }}" class="as-dash-more">⚙️ Jere tout</a>
+                </div>
+            </div>
+            {% if service_items %}
+            <div class="as-dash-grid">
+                {% for item in service_items %}
+                <div class="as-dash-tile {% if not item.is_active %}off{% endif %}">
+                    <div class="as-dash-tile-top">
+                        <span class="as-dash-ico">{{ item.icon or '🚀' }}</span>
+                        <div>
+                            <div class="as-dash-name">{{ item.name }}</div>
+                            <span class="as-dash-pill {% if item.is_active %}on{% else %}off{% endif %}">
+                                {% if item.is_active %}● Aktif{% else %}○ Inaktif{% endif %}
+                            </span>
+                        </div>
+                    </div>
+                    {% if item.description %}
+                    <p class="as-dash-desc">{{ item.description }}</p>
+                    {% endif %}
+                    <div class="as-dash-href">{{ item.href }}</div>
+                    <div class="as-dash-actions">
+                        {% if item.id %}
+                        <a href="{{ url_for('admin_services.edit', item_id=item.id) }}" class="as-dash-btn edit">✏️ Modifye</a>
+                        {% endif %}
+                        <a href="{{ item.href }}" target="_blank" rel="noopener" class="as-dash-btn open">↗ Ouvri</a>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="as-dash-desc">Pa gen okenn sèvis nan katab la pou kounye a.</p>
+            {% endif %}
         </div>
 
         <div class="admin-card">

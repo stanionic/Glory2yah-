@@ -274,6 +274,18 @@ def dashboard():
     except Exception as _pa_err:
         current_app.logger.warning(f'pending_approvals_summary failed: {_pa_err}')
         pending_approvals = {'total': 0}
+
+    # SÈVIS YO catalog (admin-managed; fallback defaults if table unavailable)
+    try:
+        from app.services.service_catalog import list_service_items
+        service_items = list_service_items(include_inactive=True)
+    except Exception as _svc_err:
+        current_app.logger.warning(f'service catalog unavailable on dashboard: {_svc_err}')
+        try:
+            from app.services.service_catalog import get_fallback_service_items
+            service_items = get_fallback_service_items()
+        except Exception:
+            service_items = []
     
     # Resolve the promotional (demo) video URL.
     # If an admin has uploaded a custom promo video it lives in static/uploads/
@@ -295,6 +307,7 @@ def dashboard():
         demo_video_url=demo_video_url,
         demo_video_name=demo_video_name,
         pending_approvals=pending_approvals,
+        service_items=service_items,
         current_user=current_user
     )
 

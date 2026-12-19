@@ -502,6 +502,12 @@ def create_app(config_name=None):
             'cart_count': 0,
             'gkach_balance': 0,
         }
+        # Public "Sèvis yo" menu fallback (never breaks template rendering).
+        try:
+            from app.services.service_catalog import default_services_menu
+            _defaults['services_menu'] = default_services_menu()
+        except Exception:
+            _defaults['services_menu'] = []
         try:
             from flask_login import current_user
         except Exception:
@@ -544,6 +550,24 @@ def create_app(config_name=None):
                         app.logger.error(f"inject_global_data GkachService: {_ge}")
                     except Exception:
                         pass
+
+            # ---- SÈVIS YO catalog (DB-driven, fallback defaults on any error) ----
+            try:
+                from app.services.service_catalog import get_services_menu
+                _is_admin = False
+                try:
+                    _is_admin = bool(
+                        _auth and getattr(current_user, 'is_admin', False)
+                    )
+                except Exception:
+                    _is_admin = False
+                data['services_menu'] = get_services_menu(is_admin=_is_admin)
+            except Exception as _sme:
+                try:
+                    app.logger.error(f"inject_global_data services_menu: {_sme}")
+                except Exception:
+                    pass
+                data['services_menu'] = _defaults.get('services_menu', [])
         except Exception as _outer:
             # LAST LINE OF DEFENSE — never leak an exception to flask/jinja
             try:
@@ -615,6 +639,8 @@ def create_app(config_name=None):
             KonstriksyonContribution, KonstriksyonStatusHistory,
             KonstriksyonProofFile, KonstriksyonAlertOutbox,
         )
+        # SÈVIS YO — admin-managed catalog behind the public services popup
+        from app.models.service_catalog import ServiceItem  # noqa: F401
 
         # =====================================================================
         # JERE BIZNIS MODULE - isolated offline-first vitrines (co-admin roles)
@@ -651,6 +677,15 @@ def create_app(config_name=None):
             db.session.rollback()
             app.logger.warning(
                 f'EVENTS seed skipped ({type(_ev_seed_e).__name__}): {_ev_seed_e}')
+
+        # Seed the "SÈVIS YO" catalog (idempotent; preserves admin edits once seeded)
+        try:
+            from app.services.service_catalog import seed_service_items
+            seed_service_items()
+        except Exception as _svc_seed_e:
+            db.session.rollback()
+            app.logger.warning(
+                f'SERVICES seed skipped ({type(_svc_seed_e).__name__}): {_svc_seed_e}')
 
         # =====================================================================
         # ADS PERSISTENCE GUARD (Summary §6 + user explicit request 2026-08-10)
@@ -2096,6 +2131,15 @@ def register_blueprints(app):
     app.register_blueprint(delivery_bp, url_prefix='/delivery')
     app.register_blueprint(gkach_bp, url_prefix='/gkach')
     app.register_blueprint(admin_bp, url_prefix='/admin')
+
+    # SÈVIS YO admin CRUD (/admin/services) — additive, admin-only.
+    try:
+        from app.routes.admin_services import admin_services_bp
+        if admin_services_bp.name not in app.blueprints:
+            app.register_blueprint(admin_services_bp, url_prefix='/admin/services')
+            app.logger.info('Registered admin_services blueprint at /admin/services')
+    except Exception as e:
+        app.logger.warning(f'Could not register admin_services blueprint: {e}')
 
     # ONE-SHOT DB MIGRATION (admin only): runs INSIDE the deployed service so it
     # can reach the managed Postgres via DATABASE_URL without the External DSN.

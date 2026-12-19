@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Sèvis yo — Admin Glory2YahPub{% endblock %}
+
+{% block content %}
+<style>
+.as-wrap { max-width: 1180px; margin: 0 auto; padding: 88px 16px 120px; }
+.as-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; align-items: center; margin-bottom: 18px; }
+.as-title { margin: 0; font-size: 24px; font-weight: 900; color: #0b1f4b; display: flex; align-items: center; gap: 10px; }
+.as-sub { margin: 4px 0 0; color: #5b6b8c; font-size: 13.5px; font-weight: 600; }
+.as-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 16px; border-radius: 14px; border: none; text-decoration: none; font-weight: 800; font-size: 14px; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.as-btn:hover { transform: translateY(-1px); }
+.as-btn-primary { background: linear-gradient(135deg, #002366, #0b2e8a); color: #fff; box-shadow: 0 8px 22px rgba(0,35,102,.24); }
+.as-btn-ghost { background: #eef2ff; color: #0b2a6f; border: 1.5px solid #dbe3ff; }
+.as-btn-warn { background: #fff7e6; color: #92400e; border: 1.5px solid #fcd79a; }
+.as-btn-danger { background: #fef2f2; color: #b91c1c; border: 1.5px solid #fecaca; }
+.as-btn-sm { padding: 8px 12px; font-size: 12.5px; border-radius: 11px; }
+
+.as-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.as-stat { border-radius: 18px; padding: 16px 18px; color: #fff; border: 1.5px solid rgba(255,255,255,.2); box-shadow: 0 10px 24px rgba(0,0,0,.12); }
+.as-stat.s1 { background: linear-gradient(135deg, #667eea, #764ba2); }
+.as-stat.s2 { background: linear-gradient(135deg, #10b981, #059669); }
+.as-stat.s3 { background: linear-gradient(135deg, #f59e0b, #d97706); }
+.as-stat .lbl { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .7px; opacity: .9; }
+.as-stat .val { font-size: 28px; font-weight: 900; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.as-alert { background: #fff7ed; border: 1.5px solid #fed7aa; color: #9a3412; border-radius: 14px; padding: 12px 14px; font-weight: 700; font-size: 13.5px; margin-bottom: 16px; }
+
+.as-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.as-card { background: #fff; border: 1.5px solid #e5ebff; border-radius: 18px; padding: 16px; box-shadow: 0 6px 18px rgba(15, 35, 95, .06); display: flex; flex-direction: column; gap: 10px; }
+.as-card.inactive { background: #f8fafc; border-style: dashed; opacity: .88; }
+.as-card-top { display: flex; gap: 12px; align-items: flex-start; }
+.as-icon { width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(135deg, #eef2ff, #e0e7ff); display: flex; align-items: center; justify-content: center; font-size: 24px; flex: 0 0 auto; }
+.as-name { font-size: 16px; font-weight: 900; color: #0b1f4b; margin: 0; line-height: 1.25; }
+.as-key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #64748b; background: #f1f5f9; padding: 2px 7px; border-radius: 7px; }
+.as-desc { margin: 4px 0 0; color: #475569; font-size: 13px; font-weight: 600; }
+.as-href { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #0b2a6f; background: #f5f8ff; border: 1px solid #e2e8ff; border-radius: 9px; padding: 7px 10px; word-break: break-all; }
+.as-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 11.5px; color: #64748b; font-weight: 700; }
+.as-badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 900; }
+.as-badge.on { background: #dcfce7; color: #166534; }
+.as-badge.off { background: #fee2e2; color: #991b1b; }
+.as-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.as-actions form { display: inline; margin: 0; }
+
+@media (max-width: 640px) {
+  .as-wrap { padding: 78px 12px 110px; }
+  .as-title { font-size: 20px; }
+  .as-grid { grid-template-columns: 1fr; }
+  .as-btn { padding: 10px 13px; font-size: 13px; }
+}
+</style>
+
+<div class="as-wrap">
+    <div class="as-head">
+        <div>
+            <h2 class="as-title">🚀 Jere Sèvis yo</h2>
+            <p class="as-sub">Kreye, li, modifye, aktive/dezaktive oswa efase sèvis ki parèt nan meni « Sèvis yo ».</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a href="{{ url_for('admin_services.create') }}" class="as-btn as-btn-primary">➕ Nouvo sèvis</a>
+            <a href="{{ url_for('admin.dashboard') }}" class="as-btn as-btn-ghost">← Tablodbò Admin</a>
+        </div>
+    </div>
+
+    <div class="as-stats">
+        <div class="as-stat s1"><div class="lbl">Total sèvis</div><div class="val">{{ stats.total }}</div></div>
+        <div class="as-stat s2"><div class="lbl">Aktif (vizib)</div><div class="val">{{ stats.active }}</div></div>
+        <div class="as-stat s3"><div class="lbl">Inaktif (kache)</div><div class="val">{{ stats.inactive }}</div></div>
+    </div>
+
+    {% if not catalog_ok %}
+    <div class="as-alert">
+        ⚠️ Tablo katab sèvis la poko disponib nan baz done a. Lis default yo montre pi ba a; eseye ankò apre redemaraj la.
+    </div>
+    {% endif %}
+
+    <div class="as-grid">
+        {% for item in items %}
+        <div class="as-card {% if not item.is_active %}inactive{% endif %}">
+            <div class="as-card-top">
+                <div class="as-icon">{{ item.icon or '🚀' }}</div>
+                <div style="min-width:0;flex:1">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <h3 class="as-name">{{ item.name }}</h3>
+                        {% if item.is_active %}
+                        <span class="as-badge on">● Aktif</span>
+                        {% else %}
+                        <span class="as-badge off">○ Inaktif</span>
+                        {% endif %}
+                    </div>
+                    <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                        <span class="as-key">{{ item.key }}</span>
+                        <span class="as-meta">Lòd: {{ item.sort_order }}</span>
+                        {% if item.updated_by %}<span class="as-meta">· pa {{ item.updated_by }}</span>{% endif %}
+                    </div>
+                    {% if item.description %}<p class="as-desc">{{ item.description }}</p>{% endif %}
+                </div>
+            </div>
+
+            <div class="as-href">{{ item.href }}</div>
+
+            <div class="as-actions">
+                {% if item.id %}
+                <a href="{{ url_for('admin_services.edit', item_id=item.id) }}" class="as-btn as-btn-sm as-btn-primary">✏️ Modifye</a>
+                <a href="{{ item.href }}" target="_blank" rel="noopener" class="as-btn as-btn-sm as-btn-ghost">↗ Ouvri</a>
+                <form method="POST" action="{{ url_for('admin_services.toggle', item_id=item.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="as-btn as-btn-sm as-btn-warn">
+                        {% if item.is_active %}⏸️ Dezaktive{% else %}▶️ Aktive{% endif %}
+                    </button>
+                </form>
+                <form method="POST" action="{{ url_for('admin_services.delete', item_id=item.id) }}"
+                      onsubmit="return confirm('Èske ou sèten ou vle efase sèvis sa a? Aksyon sa a p ap kapab defèt.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="as-btn as-btn-sm as-btn-danger">🗑️ Efase</button>
+                </form>
+                {% else %}
+                <span class="as-meta">Mod default (pa nan baz done)</span>
+                {% endif %}
+            </div>
+        </div>
+        {% else %}
+        <div class="as-card">
+            <h3 class="as-name">Pa gen okenn sèvis</h3>
+            <p class="as-desc">Kreye premye sèvis la pou l parèt nan meni « Sèvis yo ».</p>
+            <div class="as-actions">
+                <a href="{{ url_for('admin_services.create') }}" class="as-btn as-btn-sm as-btn-primary">➕ Nouvo sèvis</a>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

@@ -142,27 +142,32 @@
                 <h3>🚀 Sèvis yo</h3>
                 <button class="services-close" onclick="toggleServicesMenu()">✕</button>
             </div>
-            {#- Services are data-driven (React .map style): a list of "props"
-                objects rendered through the service_item component. The admin
+            {#- Services are data-driven from the admin-managed "SÈVIS YO" catalog
+                (service_items table, CRUD at /admin/services). If the context
+                value is missing the defaults below keep the menu intact. The admin
                 tile is only visible to active, authenticated admins. -#}
-            {%- set _services = [
-                {'href': '/gadematch',     'icon': '📺', 'name': 'GADE TV',       'desc': 'TV direk'},
-                {'href': '/achte_gkach',   'icon': '🪙', 'name': 'GKach',         'desc': 'Achte Gkach'},
-                {'href': '/fet',           'icon': '🎉', 'name': 'Fèt',           'desc': 'Kreye envitasyon'},
-                {'href': '/konferans',     'icon': '📹', 'name': 'Konferans',     'desc': 'Reyinyon videyo'},
-                {'href': url_for('events.index'), 'icon': '🗓️', 'name': 'Evènman', 'desc': 'SOS ALO LEGLIZ'},
-                {'href': '/ecole_biblique','icon': '🎓', 'name': 'Lekòl Biblik',  'desc': 'Etidye Bib'},
-                {'href': '/dok',           'icon': '🏥', 'name': 'Dòk GlorYah',   'desc': 'Konsèy sante'},
-                {'href': '/GlorYah_IA',    'icon': '🤖', 'name': 'GlorYah IA',    'desc': 'Zouti AI'},
-                {'href': '/bank',          'icon': '🏦', 'name': 'Bank G2Y',      'desc': 'Prêt & Envestisman'},
-                {'href': '/forms',         'icon': '📋', 'name': 'G-Forms',       'desc': 'Fòmilè'},
-                {'href': '/jere-biznis',   'icon': '🏢', 'name': 'Jere Biznis',   'desc': 'Jesyon enstitisyon'},
-                {'href': '/mennenm',       'icon': '🚗', 'name': 'Mennenm',       'desc': 'Jwenn chofè'},
-                {'href': '/wifi/zone',     'icon': '📶', 'name': 'Wi-Fi Zone',    'desc': 'Rezo Entènèt'},
-            ] -%}
+            {%- if services_menu is defined -%}
+                {%- set _services = services_menu -%}
+            {%- else -%}
+                {%- set _services = [
+                    {'href': '/gadematch',     'icon': '📺', 'name': 'GADE TV',       'desc': 'TV direk'},
+                    {'href': '/achte_gkach',   'icon': '🪙', 'name': 'GKach',         'desc': 'Achte Gkach'},
+                    {'href': '/fet',           'icon': '🎉', 'name': 'Fèt',           'desc': 'Kreye envitasyon'},
+                    {'href': '/konferans',     'icon': '📹', 'name': 'Konferans',     'desc': 'Reyinyon videyo'},
+                    {'href': '/events',        'icon': '🗓️', 'name': 'Evènman',       'desc': 'SOS ALO LEGLIZ'},
+                    {'href': '/ecole_biblique','icon': '🎓', 'name': 'Lekòl Biblik',  'desc': 'Etidye Bib'},
+                    {'href': '/dok',           'icon': '🏥', 'name': 'Dòk GlorYah',   'desc': 'Konsèy sante'},
+                    {'href': '/gloryah-ia',    'icon': '🤖', 'name': 'GlorYah IA',    'desc': 'Zouti AI'},
+                    {'href': '/bank',          'icon': '🏦', 'name': 'Bank G2Y',      'desc': 'Prêt & Envestisman'},
+                    {'href': '/forms',         'icon': '📋', 'name': 'G-Forms',       'desc': 'Fòmilè'},
+                    {'href': '/jere-biznis',   'icon': '🏢', 'name': 'Jere Biznis',   'desc': 'Jesyon enstitisyon'},
+                    {'href': '/mennenm',       'icon': '🚗', 'name': 'Mennenm',       'desc': 'Jwenn chofè'},
+                    {'href': '/wifi/zone',     'icon': '📶', 'name': 'Wi-Fi Zone',    'desc': 'Rezo Entènèt'},
+                ] -%}
+            {%- endif -%}
             {%- if current_user.is_authenticated and current_user.is_active and current_user.is_admin %}
                 {%- set _services = _services + [
-                    {'href': '/admin/login', 'icon': '⚙️', 'name': 'Admin', 'desc': 'Jesyon'}
+                    {'href': url_for('admin.dashboard'), 'icon': '⚙️', 'name': 'Admin', 'desc': 'Jesyon'}
                 ] -%}
             {%- endif -%}
             <div class="services-grid">
