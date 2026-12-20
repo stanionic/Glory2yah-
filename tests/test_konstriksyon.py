@@ -23,6 +23,7 @@ import os
 import sys
 from datetime import date, timedelta
 from decimal import Decimal
+from urllib.parse import unquote
 
 import pytest
 
@@ -234,6 +235,10 @@ def test_assets_navigation_and_public_page(app, client):
         'Zelle', '+1 (954) 676-2093', 'Wilmax Claude',
         'Wise', '@stanleyd256',
         'Unibank Gourdes', '272201521280191',
+        'Transfere Lajan', 'Western Union', 'MoneyGram', 'Lòt transfè lajan',
+        'value="western_union"', 'value="cam"', 'value="moneygram"',
+        'value="other_transfer"', 'data-transfer="1"',
+        'https://wa.me/50948592888', 'WhatsApp 48592888',
         'Travay', 'JPG', 'PDF',
         'wa.me/50942882076',
         'Bonjou, mwen fè yon kontribisyon pou Konstriksyon Tanp lan. Men prèv peman mwen.',
@@ -247,6 +252,8 @@ def test_assets_navigation_and_public_page(app, client):
     assert 'Minimòm' not in html
     assert 'Montan minimòm' not in html
     assert 'min. 2' not in html
+    # The old "Transferans Monèt" button label was renamed to "Transfere Lajan".
+    assert 'Transferans Monèt' not in html
 
 
 # ═════════════════════════════ 2. validation / minimums ═════════════════════════════
@@ -322,11 +329,16 @@ def test_minimums_and_validation_rules(app):
     for method in ('zelle', 'wise'):
         cid, errs = submit(app, contribution_type='money_usd', amount='25', payment_method=method)
         assert not errs and cid, (method, errs)
+    # Transfer services accepted (redirected to WhatsApp 48592888 by the route)
+    for method in ('western_union', 'cam', 'moneygram', 'other_transfer'):
+        cid, errs = submit(app, payment_method=method)
+        assert not errs and cid, (method, errs)
 
 
 def test_payment_methods_constants_exact():
     m = {x['key']: x for x in svc.payment_methods_list()}
-    assert set(m) == {'moncash', 'natcash', 'zelle', 'wise', 'unibank'}
+    assert set(m) == {'moncash', 'natcash', 'zelle', 'wise', 'unibank',
+                      'western_union', 'cam', 'moneygram', 'other_transfer'}
     assert m['moncash']['number'] == '+50948592888' and m['moncash']['beneficiary'] == 'Stanley Desinat'
     assert m['natcash']['number'] == '+50942882076' and m['natcash']['beneficiary'] == 'Stanley Desinat'
     assert m['zelle']['number'] == '+1 (954) 676-2093' and m['zelle']['beneficiary'] == 'Wilmax Claude'
@@ -335,6 +347,18 @@ def test_payment_methods_constants_exact():
     assert svc.PROOF_WHATSAPP_NUMBER == '50942882076'
     assert svc.PROOF_WHATSAPP_LINK.startswith('https://wa.me/50942882076')
     assert svc.ADMIN_WHATSAPP == '+50942882076'
+    # Transfer payment methods: flagged and linked to WhatsApp 48592888.
+    assert svc.TRANSFER_WHATSAPP_NUMBER == '50948592888'
+    assert svc.TRANSFER_WHATSAPP_DISPLAY == '+50948592888'
+    assert svc.TRANSFER_WHATSAPP_LINK == 'https://wa.me/50948592888'
+    for key in ('western_union', 'cam', 'moneygram', 'other_transfer'):
+        assert m[key]['is_transfer'] is True
+        assert m[key]['whatsapp_link'].startswith('https://wa.me/50948592888?text=')
+        assert svc.is_transfer_method(key) is True
+    for key in ('moncash', 'natcash', 'zelle', 'wise', 'unibank'):
+        assert m[key]['is_transfer'] is False
+        assert m[key]['whatsapp_link'] == ''
+        assert svc.is_transfer_method(key) is False
 
 
 # ═════════════════════════════ 3. route HTTP de soumission ═════════════════════════════
@@ -363,6 +387,67 @@ def test_http_submit_flow(app, client):
         ref = c.reference
     r = client.get(PUBLIC + '/?submitted=' + ref)
     assert r.status_code == 200 and ref in r.get_data(as_text=True)
+
+
+def test_transfer_payment_methods_redirect_to_whatsapp(app, client):
+    transfer_labels = {
+        'western_union': 'Western Union',
+        'cam': 'CAM',
+        'moneygram': 'MoneyGram',
+        'other_transfer': 'Lòt transfè lajan',
+    }
+    last_names = {'western_union': 'Wes', 'cam': 'Cami',
+                  'moneygram': 'Moni', 'other_transfer': 'Oto'}
+    for method, label in transfer_labels.items():
+        with app.app_context():
+            n_before = KonstriksyonContribution.query.filter_by(payment_method=method).count()
+        r = client.post(PUBLIC + '/kontribye', data=payload(
+            first_name='Men', last_name=last_names[method],
+            phone='+509 3701 2345', payment_method=method))
+        assert r.status_code == 302, method
+        loc = r.headers['Location']
+        assert loc.startswith('https://wa.me/50948592888?text='), (method, loc)
+        decoded = unquote(loc)
+        assert label in decoded and 'KONSTRIKSYON TANP LAN' in decoded
+        with app.app_context():
+            rows = (KonstriksyonContribution.query
+                    .filter_by(payment_method=method, last_name=last_names[method]).all())
+            assert len(rows) == 1
+            c = rows[0]
+            assert c.status == STATUS_PENDING and c.amount == Decimal('2500')
+            assert c.reference in decoded
+            assert (KonstriksyonContribution.query.filter_by(payment_method=method).count()
+                    == n_before + 1)
+
+    # Non-transfer methods still return to the public page, never to WhatsApp.
+    r = client.post(PUBLIC + '/kontribye', data=payload(payment_method='moncash'))
+    assert r.status_code == 302
+    loc = r.headers['Location']
+    assert loc.startswith(PUBLIC) and 'submitted=KONTRIB-' in loc
+    assert 'wa.me' not in loc
+
+    # Validation error on a transfer method: back to form, no external redirect.
+    with app.app_context():
+        before = KonstriksyonContribution.query.count()
+    r = client.post(PUBLIC + '/kontribye',
+                    data=payload(payment_method='western_union', amount='100'))
+    assert r.status_code == 302
+    loc = r.headers['Location']
+    assert loc.startswith(PUBLIC) and 'wa.me' not in loc
+    with app.app_context():
+        assert KonstriksyonContribution.query.count() == before
+
+    # The public page CSP must allow the form-submission redirect chain to WhatsApp.
+    r = client.get(PUBLIC + '/')
+    csp = r.headers.get('Content-Security-Policy', '')
+    assert "form-action 'self'" in csp
+    assert 'https://wa.me' in csp and 'https://api.whatsapp.com' in csp
+
+    # Service helper builds a valid WhatsApp link for the 48592888 contact.
+    link = svc.transfer_whatsapp_link('western_union')
+    assert link.startswith('https://wa.me/50948592888?text=')
+    assert 'Western Union' in unquote(link)
+    assert svc.transfer_whatsapp_link().startswith('https://wa.me/50948592888?text=')
 
 
 # ═════════════════════════════ 4. preuves privées ═════════════════════════════

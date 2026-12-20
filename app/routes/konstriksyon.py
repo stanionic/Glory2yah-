@@ -101,6 +101,8 @@ def _public_ctx():
         'proof_whatsapp_text': svc.PROOF_WHATSAPP_TEXT,
         'allowed_proof_exts': sorted(svc.PROOF_EXTENSIONS),
         'proof_max_mb': svc.PROOF_MAX_BYTES // (1024 * 1024),
+        'transfer_whatsapp_link': svc.TRANSFER_WHATSAPP_LINK,
+        'transfer_whatsapp_number': svc.TRANSFER_WHATSAPP_DISPLAY,
     }
 
 
@@ -141,6 +143,11 @@ def contribuer():
         # Re-render the page with the error messages (keep the form context)
         return redirect(url_for('konstriksyon.index') + '#kontribye', code=302)
     _remember_reference(contrib.reference)
+    if svc.is_transfer_method(contrib.payment_method):
+        flash(f"Mèsi! Kontribisyon ou anrejistre. Referans: {contrib.reference}. "
+              f"Ou pral redirije sou WhatsApp {svc.TRANSFER_WHATSAPP_DISPLAY} "
+              f"pou fini transfè a epi voye prèv la.", 'success')
+        return redirect(svc.transfer_whatsapp_link(contrib.payment_method, contrib))
     if contrib.is_work:
         flash(f"Mèsi! Pwopozisyon jounen travay ou anrejistre. Referans: {contrib.reference}. "
               f"Estati: {contrib.status}.", 'success')

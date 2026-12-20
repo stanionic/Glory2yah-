@@ -49,6 +49,17 @@ Statuts : `PENDING`, `CONFIRMED`, `REJECTED`, `WORK_PENDING`, `WORK_CONFIRMED`.
 | `zelle` | Zelle | +1 (954) 676-2093 | Wilmax Claude |
 | `wise` | Wise | @stanleyd256 | Stanley Desinat |
 | `unibank` | Unibank Gourdes | 272201521280191 | Stanley Desinat |
+| `western_union` | Western Union | WhatsApp +50948592888 | Stanley Desinat |
+| `cam` | CAM | WhatsApp +50948592888 | Stanley Desinat |
+| `moneygram` | MoneyGram | WhatsApp +50948592888 | Stanley Desinat |
+| `other_transfer` | Lòt transfè lajan | WhatsApp +50948592888 | Stanley Desinat |
+
+Les méthodes de transfert (`western_union`, `cam`, `moneygram`, `other_transfer`)
+sont additives (aucune migration de base de données) : après soumission valide,
+l'utilisateur est redirigé vers `https://wa.me/50948592888` avec un message
+pré-rempli contenant le moyen choisi, la référence et le montant. Le bouton
+d'accès direct dans le héros s'appelle désormais « Transfere Lajan » et pointe
+vers ce même contact WhatsApp 48592888.
 
 ### Preuves privées
 - Formats acceptés : JPG / JPEG / PNG / PDF, contrôle par magic bytes, taille max 8 Mo.

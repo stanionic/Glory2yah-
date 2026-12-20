@@ -24,6 +24,7 @@ import threading
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
 
 from flask import current_app
 from sqlalchemy import func, text
@@ -60,6 +61,13 @@ PROOF_WHATSAPP_TEXT = (
     'Men prèv peman mwen.'
 )
 ADMIN_WHATSAPP = '+50942882076'
+
+# Transfer payment redirect: users paying via Western Union / CAM / MoneyGram
+# (and similar money-transfer services) are sent to the WhatsApp contact
+# button for 48592888 to finish the transfer / send the proof.
+TRANSFER_WHATSAPP_NUMBER = '50948592888'
+TRANSFER_WHATSAPP_DISPLAY = '+50948592888'
+TRANSFER_WHATSAPP_LINK = 'https://wa.me/' + TRANSFER_WHATSAPP_NUMBER
 
 # Static assets (official facade + promotional video copied into the project)
 FACADE_IMAGE_STATIC = 'images/konstriksyon/facade_officielle.png'
@@ -125,6 +133,61 @@ PAYMENT_METHODS = {
             'Ale nan yon ajans Unibank oswa itilize Unibank Mobile, fè yon '
             'depo nan kont 272201521280191 (Stanley Desinat) epi konsève '
             'bordereau a pou voye l kòm prèv peman.'
+        ),
+    },
+    # ── Money-transfer services (redirect to WhatsApp 48592888) ──
+    'western_union': {
+        'label': 'Western Union',
+        'number': '+50948592888',
+        'beneficiary': 'Stanley Desinat',
+        'icon': '🌍',
+        'is_transfer': True,
+        'note': 'Transfè lajan — Kontakte WhatsApp 48592888 pou detay transfè a.',
+        'instructions': (
+            'Chwazi Western Union nan aplikasyon oswa nan yon ajans, epi '
+            'kontakte WhatsApp +50948592888 pou konfime non benefisyè a, '
+            'peyi destinasyon an ak montan an. Kenbe resi transfè a epi '
+            'voye l kòm prèv peman.'
+        ),
+    },
+    'cam': {
+        'label': 'CAM',
+        'number': '+50948592888',
+        'beneficiary': 'Stanley Desinat',
+        'icon': '💸',
+        'is_transfer': True,
+        'note': 'Transfè lajan — Kontakte WhatsApp 48592888 pou detay transfè a.',
+        'instructions': (
+            'Itilize sèvis transfè CAM (CAM Transfer) epi kontakte WhatsApp '
+            '+50948592888 pou konfime non benefisyè a, peyi destinasyon an '
+            'ak montan an. Kenbe resi transfè a epi voye l kòm prèv peman.'
+        ),
+    },
+    'moneygram': {
+        'label': 'MoneyGram',
+        'number': '+50948592888',
+        'beneficiary': 'Stanley Desinat',
+        'icon': '💵',
+        'is_transfer': True,
+        'note': 'Transfè lajan — Kontakte WhatsApp 48592888 pou detay transfè a.',
+        'instructions': (
+            'Chwazi MoneyGram nan aplikasyon oswa nan yon ajans, epi '
+            'kontakte WhatsApp +50948592888 pou konfime non benefisyè a, '
+            'peyi destinasyon an ak montan an. Kenbe resi transfè a epi '
+            'voye l kòm prèv peman.'
+        ),
+    },
+    'other_transfer': {
+        'label': 'Lòt transfè lajan',
+        'number': '+50948592888',
+        'beneficiary': 'Stanley Desinat',
+        'icon': '🔁',
+        'is_transfer': True,
+        'note': 'Ria, Unitransfer, CashPot oswa lòt sèvis — Kontakte WhatsApp 48592888.',
+        'instructions': (
+            'Pou nenpòt lòt sèvis transfè lajan (Ria, Unitransfer, CashPot, '
+            'elatriye), kontakte WhatsApp +50948592888 pou konfime kijan pou '
+            'w fè transfè a epi pou voye resi a kòm prèv peman.'
         ),
     },
 }
@@ -226,12 +289,41 @@ def _parse_date(raw):
         return None
 
 
+def is_transfer_method(key):
+    """True when the payment method is a money-transfer service."""
+    method = PAYMENT_METHODS.get(str(key or '').strip().lower())
+    return bool(method and method.get('is_transfer'))
+
+
+def transfer_whatsapp_link(method_key=None, contribution=None):
+    """WhatsApp 48592888 link used to redirect transfer payers."""
+    method = PAYMENT_METHODS.get(str(method_key or '').strip().lower()) or {}
+    label = method.get('label') or 'Transfè lajan'
+    parts = ['Bonjou, mwen vle peye yon kontribisyon pou KONSTRIKSYON TANP LAN.']
+    parts.append(f'Mwayen peman: {label}.')
+    if contribution is not None:
+        ref = getattr(contribution, 'reference', None)
+        if ref:
+            parts.append(f'Referans: {ref}.')
+        try:
+            amount = _fmt_amount(contribution)
+        except Exception:
+            amount = ''
+        if amount:
+            parts.append(f'Montan: {amount}.')
+    parts.append('Tanpri di m kijan pou m fè transfè a epi ki enfòmasyon pou m voye.')
+    return TRANSFER_WHATSAPP_LINK + '?text=' + quote(' '.join(parts), safe='')
+
+
 def payment_methods_list():
     """Ordered list for templates (never mutates the dict)."""
     out = []
     for key, m in PAYMENT_METHODS.items():
         item = dict(m)
         item['key'] = key
+        item['is_transfer'] = bool(m.get('is_transfer'))
+        item['whatsapp_link'] = (
+            transfer_whatsapp_link(key) if item['is_transfer'] else '')
         out.append(item)
     return out
 

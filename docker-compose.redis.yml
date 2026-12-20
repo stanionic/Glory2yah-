@@ -1,0 +1,23 @@
+# Local Redis for development (SQLite + Redis).
+# Render production uses the managed Key Value instance from render.yaml
+# (Postgres + Redis); both environments share the same REDIS_URL integration.
+#
+# Start:  docker compose -f docker-compose.redis.yml up -d
+# Stop:   docker compose -f docker-compose.redis.yml down
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: glory2yahpub-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - glory2yahpub_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  glory2yahpub_redis_data:

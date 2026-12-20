@@ -111,6 +111,7 @@
                 <a class="kz-btn kz-btn-gold" href="#kontribye">🤝 Kontribye</a>
                 <a class="kz-btn kz-btn-blue" href="#kontribye" onclick="kzPickType('work_day')">🛠️ Pwopoze yon jounen travay</a>
                 <a class="kz-btn kz-btn-ghost" href="{{ url_for('konstriksyon.stele') }}">🏛️ Konsilte stèl la</a>
+                <a class="kz-btn kz-btn-blue" target="_blank" rel="noopener" href="{{ transfer_whatsapp_link }}">💰 Transfere Lajan</a>
                 <button type="button" class="kz-btn kz-btn-ghost" id="kzShareOpen">📤 Pataje evènman an</button>
             </div>
         </div>
@@ -266,7 +267,7 @@
                         <select id="kzMethod" name="payment_method">
                             <option value="">— Chwazi yon mwayen —</option>
                             {% for m in payment_methods %}
-                            <option value="{{ m.key }}" data-number="{{ m.number }}" data-beneficiary="{{ m.beneficiary }}" data-instructions="{{ m.instructions }}">
+                            <option value="{{ m.key }}" data-number="{{ m.number }}" data-beneficiary="{{ m.beneficiary }}" data-instructions="{{ m.instructions }}" data-transfer="{{ '1' if m.is_transfer else '0' }}" data-whatsapp="{{ m.whatsapp_link }}">
                                 {{ m.icon }} {{ m.label }}
                             </option>
                             {% endfor %}
@@ -279,6 +280,7 @@
                     <div style="font-size:13px;color:#374151">Benefisyè: <b id="kzSelBen"></b></div>
                     <p style="margin:7px 0 0;font-size:13px;color:#374151;line-height:1.55" id="kzSelInstr"></p>
                     <button type="button" class="kz-copy" style="margin-top:7px" onclick="kzCopySelected(this)">📋 Kopye nimewo a</button>
+                    <a id="kzSelWhatsApp" class="kz-btn kz-btn-blue" style="margin-top:8px" target="_blank" rel="noopener" href="#" hidden>📲 WhatsApp 48592888 — Kontinye transfè a</a>
                 </div>
                 <div class="kz-field">
                     <label for="kzProof">Prèv peman (JPG, JPEG, PNG oswa PDF · maks. {{ proof_max_mb }} MB)</label>
@@ -360,6 +362,9 @@
                 <div class="kz-method-num">{{ m.number }}</div>
                 <div class="kz-method-ben">Benefisyè: <b>{{ m.beneficiary }}</b> · {{ m.note }}</div>
                 <p style="margin:6px 0 0;font-size:12.5px;color:#4b5563;line-height:1.55">{{ m.instructions }}</p>
+                {% if m.is_transfer %}
+                <a class="kz-btn kz-btn-blue" style="margin-top:8px" target="_blank" rel="noopener" href="{{ m.whatsapp_link }}">📲 WhatsApp 48592888 — Kontinye transfè a</a>
+                {% endif %}
             </div>
             {% endfor %}
         </div>
@@ -450,11 +455,24 @@
     methodSel.addEventListener('change', function () {
         var opt = methodSel.options[methodSel.selectedIndex];
         var box = document.getElementById('kzSelectedMethod');
-        if (!opt || !opt.value) { box.hidden = true; return; }
+        var wa = document.getElementById('kzSelWhatsApp');
+        if (!opt || !opt.value) {
+            box.hidden = true;
+            wa.hidden = true;
+            wa.removeAttribute('href');
+            return;
+        }
         document.getElementById('kzSelName').textContent = opt.textContent.trim();
         document.getElementById('kzSelNumber').textContent = opt.dataset.number || '';
         document.getElementById('kzSelBen').textContent = opt.dataset.beneficiary || '';
         document.getElementById('kzSelInstr').textContent = opt.dataset.instructions || '';
+        if (opt.dataset.transfer === '1' && opt.dataset.whatsapp) {
+            wa.href = opt.dataset.whatsapp;
+            wa.hidden = false;
+        } else {
+            wa.hidden = true;
+            wa.removeAttribute('href');
+        }
         box.hidden = false;
     });
 

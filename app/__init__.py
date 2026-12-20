@@ -105,10 +105,16 @@ def create_app(config_name=None):
     # Initialize Redis with fallback mechanism
     global redis_client
     redis_url = app.config.get('REDIS_URL')
-    app.config['REDIS_URL_CONFIGURED'] = bool(redis_url and 'localhost' not in redis_url)
+    # An explicit REDIS_URL may point at localhost in development (SQLite + Redis).
+    # Only the implicit localhost default is skipped, so production without a
+    # managed Redis service still falls back immediately without a connection attempt.
+    explicit_redis_url = bool((os.environ.get('REDIS_URL') or '').strip())
+    app.config['REDIS_URL_CONFIGURED'] = bool(
+        redis_url and (explicit_redis_url or 'localhost' not in redis_url)
+    )
     app.config['REDIS_INIT_ERROR'] = None
     try:
-        if not redis_url or 'localhost' in redis_url:
+        if not redis_url or ('localhost' in redis_url and not explicit_redis_url):
             raise ConnectionError("No external Redis URL provided")
 
         redis_client = Redis.from_url(redis_url, decode_responses=True)
@@ -2358,7 +2364,7 @@ def register_error_handlers(app):
                 "frame-src 'self' https:; "
                 "object-src 'none'; "
                 "base-uri 'self'; "
-                "form-action 'self'"
+                "form-action 'self' https://wa.me https://api.whatsapp.com"
             )
         else:
             response.headers['Content-Security-Policy'] = (
@@ -2372,7 +2378,7 @@ def register_error_handlers(app):
                 "frame-src 'self' https:; "
                 "object-src 'none'; "
                 "base-uri 'self'; "
-                "form-action 'self'"
+                "form-action 'self' https://wa.me https://api.whatsapp.com"
             )
         return response
 
