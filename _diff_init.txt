@@ -9,7 +9,7 @@ index 8673482..a6a1d2c 100644
 -        # Admin user bootstrap ΓÇö IDEMPOTENT (cf pattern StanD ci-dessous):
 -        #   - Pseudo/WhatsApp par d├⌐faut: pseudo="Admin509" whatsapp="+50942882076"
 -        #     (User feedback: connexion par pseudo Admin509 attendue, pas le num├⌐ro.)
--        #   - Password par d├⌐faut: "StanGlory2YahPub1986"
+-        #   - Password par d├⌐faut: "[REDACTED]"
 -        #   - S├⌐curit├⌐: JAMAIS en PROD le MDP par d├⌐faut n'est cr├⌐├⌐ si
 -        #     ADMIN_PASSWORD est sett├⌐ dans .env (override).
 -        #   - Idempotent: si le compte existe d├⌐j├á par whatsapp ou pseudo
@@ -19,14 +19,14 @@ index 8673482..a6a1d2c 100644
 +        # Admin user bootstrap ΓÇö SECURE & IDEMPOTENT:
 +        #   SECURITY FIX v2.0:
 +        #   - Password is ONLY set on initial creation, NOT on every boot
-+        #   - Password defaults to 'StanGlory2YahPub1986' ONLY in development
++        #   - Password defaults to '[REDACTED]' ONLY in development
 +        #   - In production: ADMIN_PASSWORD environment variable is REQUIRED
 +        #   - Existing admin passwords are NEVER overwritten
 +        #   - Pseudo/WhatsApp fields MAY be synchronized (non-critical)
          # =====================================================================
          try:
              admin_phone    = _os.environ.get('ADMIN_WHATSAPP', '+50942882076')
--            admin_password = _os.environ.get('ADMIN_PASSWORD', 'StanGlory2YahPub1986')
+-            admin_password = _os.environ.get('ADMIN_PASSWORD', '[REDACTED]')
 +            admin_password = _os.environ.get('ADMIN_PASSWORD', None)  # Changed: None instead of default
              admin_pseudo   = _os.environ.get('ADMIN_PSEUDO',   'Admin509')
              admin_name     = _os.environ.get('ADMIN_NAME',     'Glory2YahPub')
@@ -60,7 +60,7 @@ index 8673482..a6a1d2c 100644
 +                        )
 +                    else:
 +                        # Development only: use default
-+                        admin_password = 'StanGlory2YahPub1986'
++                        admin_password = '[REDACTED]'
 +                        app.logger.warning(
 +                            "Development mode: using default admin password. "
 +                            "Set ADMIN_PASSWORD environment variable to override."
@@ -74,7 +74,7 @@ index 8673482..a6a1d2c 100644
                      db.session.commit()
                      app.logger.info(
                          f"Admin user CREATED: pseudo={admin_pseudo!r} whatsapp={admin_phone!r} "
--                        f"password={'<from env ADMIN_PASSWORD>' if _os.environ.get('ADMIN_PASSWORD') else 'default StanGlory2YahPub1986 (DEV/DEMO only)'}"
+-                        f"password={'<from env ADMIN_PASSWORD>' if _os.environ.get('ADMIN_PASSWORD') else 'default [REDACTED] (DEV/DEMO only)'}"
 +                        f"(password set from {'ADMIN_PASSWORD env var' if _os.environ.get('ADMIN_PASSWORD') else 'development default'})"
                      )
              else:
@@ -87,7 +87,7 @@ index 8673482..a6a1d2c 100644
                  if admin_name and (admin_user.name != admin_name):
                      admin_user.name = admin_name
                      changed = True
--                # Password: toujours sync pour garantir user request "StanGlory2YahPub1986"
+-                # Password: toujours sync pour garantir user request "[REDACTED]"
 -                # (set_password idempotent au niveau UX, rien ne change si m├¬me MDP)
 -                if admin_password:
 -                    admin_user.set_password(admin_password)

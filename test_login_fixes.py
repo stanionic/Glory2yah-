@@ -70,7 +70,7 @@ with flask_app.app_context():
     client = flask_app.test_client()
     resp = client.post('/auth/login', data={
         'identifier': 'Admin509',
-        'password': 'StanGlory2YahPub1986', 'remember': 'on'
+        'password': __import__('os').environ.get('ADMIN_PASSWORD', ''), 'remember': 'on'
     }, follow_redirects=False)
     check("login status 302", resp.status_code == 302, f"got {resp.status_code} loc={resp.headers.get('Location')}")
     with client.session_transaction() as sess:
@@ -83,7 +83,7 @@ with flask_app.app_context():
         c = flask_app.test_client()
         resp = c.post('/auth/login', data={
             'identifier': 'Admin509',
-            'password': 'StanGlory2YahPub1986', 'remember': 'on'
+            'password': __import__('os').environ.get('ADMIN_PASSWORD', ''), 'remember': 'on'
         }, follow_redirects=False)
         if resp.status_code != 302:
             blocked_seen = True

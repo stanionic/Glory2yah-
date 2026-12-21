@@ -45,6 +45,12 @@ class User(UserMixin, BaseModel):
     # Timestamps
     last_login = db.Column(db.DateTime)
     
+    def get_id(self):
+        """Identity stored in the session and remember cookies: '<id>.<sid>' once a revocable session exists
+        (app/utils/auth_sessions.py), the plain id for legacy cookies."""
+        sid = getattr(self, '_auth_sid', None)
+        return f"{self.id}.{sid}" if sid else str(self.id)
+
     def set_password(self, password):
         """Hash and set password"""
         self.password_hash = generate_password_hash(password)

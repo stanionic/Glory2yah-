@@ -1,0 +1,4 @@
+# Test-only dependencies (not needed in production)
+-r requirements.txt
+pytest>=8
+PyYAML>=6

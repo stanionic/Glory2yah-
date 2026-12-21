@@ -20,6 +20,8 @@ from app import db
 from app.services.gkach_service import GkachService
 from app.models.gkach_transaction import GkachTransaction
 from app.utils.validators import ValidationError
+from app.services.expiry_thresholds import plan_reminder
+from app.wifi.models import WifiRenewalReminder
 from app.wifi.models import (
     WifiSubscription, WifiSubscriptionTransaction, WifiTrial, WifiVendor,
     VENDOR_ACTIVE, VENDOR_PENDING,
@@ -225,6 +227,59 @@ def send_trial_warnings(now=None):
                 'Abonnez-vous (1000 GKach/mois) pour continuer à vendre.')
     db.session.commit()
     return len(due)
+
+
+def send_renewal_reminders(now=None):
+    """Remind ACTIVE vendors who have a PAID subscription 7/3/1 days before it ends, and once
+    when it just ended. Trial endings are handled by send_trial_warnings. Idempotent."""
+    from app.wifi.models import VENDOR_ACTIVE
+    now = now or utcnow()
+    paid_vendor_ids = [r[0] for r in db.session.query(WifiSubscription.vendor_id).distinct().all()]
+    price = get_policy('subscription_price_gkach')
+    grace = get_policy('offline_grace_days')
+    sent = 0
+    for vendor in WifiVendor.query.filter(WifiVendor.id.in_(paid_vendor_ids),
+                                          WifiVendor.status == VENDOR_ACTIVE).all():
+        until = effective_until(vendor)
+        if until is None:
+            continue
+        plan = plan_reminder((until - now).total_seconds() / 86400.0)
+        if plan is None:
+            continue
+        target, crossed = plan
+        key = until.date().isoformat()
+        done = {r.threshold_days for r in WifiRenewalReminder.query.filter_by(
+            vendor_id=vendor.id, period_end_date=key).all()}
+        if target in done:
+            continue
+        try:
+            balance = GkachService.get_balance(vendor.user.whatsapp)
+        except Exception:
+            balance = None
+        topup = (f' Votre solde ({balance} GKach) est insuffisant : rechargez votre portefeuille.'
+                 if balance is not None and balance < price else '')
+        if target == 0:
+            title = 'Votre abonnement UWZ a expiré'
+            message = (f'Fin le {until:%d/%m/%Y}. Renouvelez ({price} GKach/mois) : vous gardez {grace} jours '
+                       f'de grâce, puis plus de nouvelles ventes ni activations. Vos clients déjà servis restent protégés.{topup}')
+        else:
+            unit = 'jour' if target == 1 else 'jours'
+            title = f'Votre abonnement UWZ se termine dans {target} {unit}'
+            message = (f'Fin le {until:%d/%m/%Y}. Renouvelez pour {price} GKach/mois et continuez à vendre '
+                       f'et gérer vos clients.{topup}')
+        try:
+            from app.services.notification_hub import NotificationHub
+            NotificationHub.create(recipient_id=vendor.user_id, title=title, message=message,
+                                   category='system', entity_type='wifi_vendor',
+                                   entity_id=vendor.id, aggregate=False, force=True)
+        except Exception:
+            db.session.rollback()
+            continue                      # not recorded -> retried at the next run
+        for t in set(crossed) - done:
+            db.session.add(WifiRenewalReminder(vendor_id=vendor.id, period_end_date=key, threshold_days=t))
+        db.session.commit()
+        sent += 1
+    return sent
 
 
 def history(vendor_id, limit=50):

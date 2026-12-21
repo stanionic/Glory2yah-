@@ -19,7 +19,7 @@ def csrf_of(html):
 
 
 pseudos = ['Admin509', 'admin509', '+50942882076', '50942882076']
-PASSWORD = 'StanGlory2YahPub1986'
+PASSWORD = __import__('os').environ.get('ADMIN_PASSWORD', '')
 
 winner = None
 for p in pseudos:

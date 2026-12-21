@@ -14,6 +14,9 @@ DEFAULTS = {
     'enrollment_token_minutes': 15,
     'ticket_valid_minutes': 30,          # a paid ticket must be redeemed within this
     'purchase_refund_grace_hours': 72,   # unredeemed purchases are refunded after expiry + grace
+    # 0 (default): customers pay the VENDOR DIRECTLY (cash/MonCash...) and redeem a voucher
+    # code; the platform never pays a vendor in Gkach. 1: legacy Gkach purchase + vendor settlement.
+    'gkach_sales_enabled': 0,
 }
 
 # (min, max) per policy key. An admin typo must not be able to disable selling
@@ -30,6 +33,7 @@ BOUNDS = {
     'enrollment_token_minutes': (1, 1440),
     'ticket_valid_minutes': (1, 1440),
     'purchase_refund_grace_hours': (0, 720),
+    'gkach_sales_enabled': (0, 1),
 }
 
 

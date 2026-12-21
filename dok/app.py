@@ -21,8 +21,12 @@ MAX_SYMPTOMS_LENGTH = 1000
 
 @dok_bp.route('/')
 def index():
-    """Paj prensipal aplikasyon an"""
-    return render_template('index.html')
+    """Paj prensipal aplikasyon an
+
+    'dok/index.html' (not 'index.html'): the bare name resolved to the HOME page templates/index.html
+    because application templates win over blueprint templates, so DOK was never displayed.
+    """
+    return render_template('dok/index.html')
 
 @dok_bp.route('/analyze', methods=['POST'])
 def analyze():

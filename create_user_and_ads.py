@@ -33,7 +33,7 @@ def main():
                 is_admin=True,
                 bio="Hello I'm StanD! Welcome to my page!"
             )
-            user.set_password("StanGlory2YahPub1986")
+            user.set_password(__import__('os').environ.get('ADMIN_PASSWORD', ''))
             db.session.add(user)
             db.session.commit()
             print(f"Created user: StanD with ID {user.id}")

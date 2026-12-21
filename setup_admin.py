@@ -6,7 +6,7 @@ in app.config:
   ADMIN_PSEUDO   -> login identifier (default: +50942882076)
   ADMIN_WHATSAPP -> user.whatsapp
   ADMIN_NAME     -> user.name
-  ADMIN_PASSWORD -> set_password(...) (default: StanGlory2YahPub1986)
+  ADMIN_PASSWORD -> set_password(...) (required, no default)
 
 Kept IDEMPOTENT: safe to re-run. Override values with env vars.
 """
@@ -48,7 +48,7 @@ def _resolve_admin_values(app):
     password = (
         os.environ.get('ADMIN_PASSWORD')
         or cfg.get('ADMIN_PASSWORD')
-        or 'StanGlory2YahPub1986'
+        or ''
     )
     return pseudo, whatsapp, name, password
 
@@ -59,6 +59,8 @@ def setup_admin():
     with app.app_context():
         db.create_all()
         pseudo, whatsapp, name, password = _resolve_admin_values(app)
+        if not password or len(password) < 8:
+            raise SystemExit('ADMIN_PASSWORD is required (min 8 characters). Set it in the environment; no default exists.')
 
         # Multi-lookup (idem pattern app/__init__.py bootstrap):
         #  1) whatsapp match  ->  2) pseudo match  ->  3) any is_admin=True
@@ -110,7 +112,7 @@ def setup_admin():
         print(f"Pseudo (login identifier): {pseudo}")
         print(f"WhatsApp:                    {whatsapp}")
         print(f"Name:                        {name}")
-        print(f"Password:                    {password}")
+        print("Password:                    (hidden)")
         print(f"is_admin:                    {admin.is_admin}")
         print(f"is_active:                   {admin.is_active}")
         print("=" * 60)

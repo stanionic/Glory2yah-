@@ -7,7 +7,7 @@ import logging
 from functools import lru_cache
 
 from flask import Blueprint, jsonify, render_template, request
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 try:
     from flask_limiter import Limiter
@@ -59,13 +59,35 @@ def chat():
     if mode not in ALLOWED_MODES:
         return jsonify(success=False, error="Mòd sa a pa disponib."), 400
 
-    try:
-        response = _fallback_engine().generate(prompt, use_web_search=False)
-    except Exception:
-        logger.exception("GlorYah IA fallback generation failed")
-        return jsonify(
-            success=False,
-            error="GlorYah IA pa disponib kounye a. Eseye ankò pita.",
-        ), 503
+    from app.services import gloryah_llm as llm
 
-    return jsonify(success=True, response=response, mode=mode)
+    source, remaining, response = "fallback", None, None
+    if llm.is_enabled() and not llm.budget_exhausted():
+        try:
+            remaining = llm.reserve(current_user)
+        except llm.QuotaExceeded as e:
+            return jsonify(
+                success=False,
+                error=f"Ou rive nan limit {e.limit} mesaj pou jodi a. Retounen demen.",
+                quota_exceeded=True,
+            ), 429
+        try:
+            response, tokens = llm.complete(prompt, mode)
+            llm.record_tokens(current_user, tokens)
+            source = "llm"
+        except llm.LLMUnavailable as e:
+            logger.warning("GlorYah IA external model unavailable (%s); using local engine", e)
+            llm.refund(current_user)            # a failed call does not use up the user's quota
+            remaining = None
+
+    if response is None:
+        try:
+            response = _fallback_engine().generate(prompt, use_web_search=False)
+        except Exception:
+            logger.exception("GlorYah IA fallback generation failed")
+            return jsonify(
+                success=False,
+                error="GlorYah IA pa disponib kounye a. Eseye ankò pita.",
+            ), 503
+
+    return jsonify(success=True, response=response, mode=mode, source=source, remaining=remaining)

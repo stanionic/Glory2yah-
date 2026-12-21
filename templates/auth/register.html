@@ -573,7 +573,7 @@
                                 <i class="fas fa-eye" aria-hidden="true"></i>
                             </button>
                         </div>
-                        <p class="field-hint">Omwen 6 karaktè — 6 chif (egzanp: 123456) oswa lèt ak chif (egzanp: pass123)</p>
+                        <p class="field-hint">Omwen 8 karaktè (lèt ak chif, egzanp: Mango2026) oswa yon PIN 6 chif ki pa twò fasil (pa 123456 ni 111111)</p>
                         <p class="field-error" id="passwordError"></p>
                     </div>
                 </div>
@@ -617,9 +617,9 @@
     form.addEventListener('submit', (ev) => {
         passwordError.textContent = '';
         const pw = passwordInput.value;
-        if (pw.length < 6) {
+        if (!(/^\d{6}$/.test(pw) || pw.length >= 8)) {
             ev.preventDefault();
-            passwordError.textContent = 'Modpas la dwe gen omwen 6 karaktè.';
+            passwordError.textContent = 'Modpas la dwe gen omwen 8 karaktè (oswa yon PIN 6 chif).';
             passwordInput.focus();
             return;
         }

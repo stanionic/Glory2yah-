@@ -5,7 +5,7 @@ import requests
 
 BASE = 'https://glory2yah.onrender.com'
 PSEUDO = '+50942882076'
-PASSWORD = 'StanGlory2YahPub1986'
+PASSWORD = __import__('os').environ.get('ADMIN_PASSWORD', '')
 OUT = '_prod_check.txt'
 
 

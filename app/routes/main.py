@@ -264,80 +264,54 @@ def index():
         )
 
 
-@main_bp.route('/tv')
-def tv():
-    # Check if user has a session start time
-    from flask import session
+def _render_gade_tv():
+    """GADE TV is FREE.
+
+    - Logged-in users: always free (no Gkach balance required) while GADE_TV_FREE=1 (default).
+    - Anonymous visitors: free 45-minute preview, then a free account is required.
+    The admin "Gkach notice" gate (enable_gkach_notice) stays available but is inert unless
+    the owner explicitly sets GADE_TV_FREE=0.
+    """
+    from flask import session, current_app
     if 'gadematch_start' not in session:
         session['gadematch_start'] = datetime.now().isoformat()
-    
-    # Calculate time elapsed
+
     start_time = datetime.fromisoformat(session['gadematch_start'])
     elapsed = (datetime.now() - start_time).total_seconds() / 60  # in minutes
-    
-    # Fetch admin settings for popup configuration
+
     admin_settings = AdminSettings.get_all_settings()
-    enable_gkach_notice = admin_settings.get('enable_gkach_notice') == 'True'
-    gkach_required_amount = int(admin_settings.get('gkach_required_amount', 1000))
-    gkach_target_date_str = admin_settings.get('gkach_target_date', '2026-06-20')
-    gkach_target_date = datetime.strptime(gkach_target_date_str, '%Y-%m-%d') if gkach_target_date_str else datetime(2026, 6, 20)
 
-    current_time = datetime.now()
+    if not current_user.is_authenticated and elapsed > 45:
+        flash('Ou dwe konekte pou kontinye gade GADE MATCH!', 'error')
+        return redirect(url_for('auth.login'))
 
-    # Check if user is logged in
-    if not current_user.is_authenticated:
-        # If not logged in and time is up (over 45 minutes)
-        if elapsed > 45:
-            flash('Ou dwe konekte pou kontinye gade GADE MATCH!', 'error')
-            return redirect(url_for('auth.login'))
-    
-    # If Gkach notice is enabled and conditions are met
-    if current_user.is_authenticated and enable_gkach_notice and current_time < gkach_target_date and current_user.get_gkach_balance() < gkach_required_amount:
-        flash(f'Aksè a GADE MATCH mande {gkach_required_amount} GKACH anvan {gkach_target_date.strftime("%d %b %Y")}. Tanpri achte GKACH.', 'error')
-        return redirect(url_for('main.index'))  # Redirect to index to show GKACH popup
+    if not current_app.config.get('GADE_TV_FREE', True):
+        enable_gkach_notice = admin_settings.get('enable_gkach_notice') == 'True'
+        gkach_required_amount = int(admin_settings.get('gkach_required_amount', 1000))
+        gkach_target_date_str = admin_settings.get('gkach_target_date', '2026-06-20')
+        gkach_target_date = (datetime.strptime(gkach_target_date_str, '%Y-%m-%d')
+                             if gkach_target_date_str else datetime(2026, 6, 20))
+        if (current_user.is_authenticated and enable_gkach_notice
+                and datetime.now() < gkach_target_date
+                and current_user.get_gkach_balance() < gkach_required_amount):
+            flash(f'Aksè a GADE MATCH mande {gkach_required_amount} GKACH anvan '
+                  f'{gkach_target_date.strftime("%d %b %Y")}. Tanpri achte GKACH.', 'error')
+            return redirect(url_for('main.index'))
 
-    return render_template('tv.html', 
+    return render_template('tv.html',
                            is_logged_in=current_user.is_authenticated,
                            gkach_balance=current_user.get_gkach_balance() if current_user.is_authenticated else 0,
                            admin_settings=admin_settings)
+
+
+@main_bp.route('/tv')
+def tv():
+    return _render_gade_tv()
 
 
 @main_bp.route('/gadematch')
 def gadematch():
-    # Check if user has a session start time
-    from flask import session
-    if 'gadematch_start' not in session:
-        session['gadematch_start'] = datetime.now().isoformat()
-    
-    # Calculate time elapsed
-    start_time = datetime.fromisoformat(session['gadematch_start'])
-    elapsed = (datetime.now() - start_time).total_seconds() / 60  # in minutes
-    
-    # Fetch admin settings for popup configuration
-    admin_settings = AdminSettings.get_all_settings()
-    enable_gkach_notice = admin_settings.get('enable_gkach_notice') == 'True'
-    gkach_required_amount = int(admin_settings.get('gkach_required_amount', 1000))
-    gkach_target_date_str = admin_settings.get('gkach_target_date', '2026-06-20')
-    gkach_target_date = datetime.strptime(gkach_target_date_str, '%Y-%m-%d') if gkach_target_date_str else datetime(2026, 6, 20)
-
-    current_time = datetime.now()
-
-    # Check if user is logged in
-    if not current_user.is_authenticated:
-        # If not logged in and time is up (over 45 minutes)
-        if elapsed > 45:
-            flash('Ou dwe konekte pou kontinye gade GADE MATCH!', 'error')
-            return redirect(url_for('auth.login'))
-    
-    # If Gkach notice is enabled and conditions are met
-    if current_user.is_authenticated and enable_gkach_notice and current_time < gkach_target_date and current_user.get_gkach_balance() < gkach_required_amount:
-        flash(f'Aksè a GADE MATCH mande {gkach_required_amount} GKACH anvan {gkach_target_date.strftime("%d %b %Y")}. Tanpri achte GKACH.', 'error')
-        return redirect(url_for('main.index'))  # Redirect to index to show GKACH popup
-
-    return render_template('tv.html', 
-                           is_logged_in=current_user.is_authenticated,
-                           gkach_balance=current_user.get_gkach_balance() if current_user.is_authenticated else 0,
-                           admin_settings=admin_settings)
+    return _render_gade_tv()
 
 
 # =============================================================================
@@ -1781,14 +1755,21 @@ def submit_ad():
 
 
 @main_bp.route('/api/posts/preview-url', methods=['GET'])
+@login_required
+@limiter.limit("60 per hour")          # the server fetches a user-supplied URL: members only, and throttled
 def preview_url():
     """Preview URL metadata for auto-display (GET + query param = no CSRF / idempotent).
     YouTube shortcut: returns metadata instantly without external fetch.
     """
     from app.utils.validators import validate_url, ValidationError, sanitize_text
     import requests
-    from bs4 import BeautifulSoup
+    from app.utils.safe_fetch import fetch_html, UnsafeURL
     import re
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:                                  # dependency missing: a clear 503, never a raw 500 page
+        current_app.logger.error('beautifulsoup4 is not installed: link preview unavailable')
+        return jsonify({'success': False, 'message': 'Preview lyen an pa disponib kounye a.'}), 503
 
     try:
         url = request.args.get('url', '').strip()
@@ -1821,10 +1802,10 @@ def preview_url():
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
 
-        response = requests.get(url, headers=headers, timeout=8)
-        response.raise_for_status()
+        # SSRF-safe fetch: public hosts only, every redirect re-checked, size capped, HTML only.
+        url, html = fetch_html(url)
 
-        soup = BeautifulSoup(response.content, 'html.parser')
+        soup = BeautifulSoup(html, 'html.parser')
 
         # Extract metadata
         metadata = {
@@ -1870,6 +1851,12 @@ def preview_url():
             if domain_match:
                 metadata['site_name'] = domain_match.group(1)
 
+        # The image URL is rendered in an <img>: only http(s) (never javascript:/data:).
+        if not re.match(r'^https?://', metadata['image'] or '', re.IGNORECASE):
+            metadata['image'] = ''
+        # Text coming from a REMOTE site is never trusted: remove any markup before it leaves the API.
+        for _k in ('title', 'description', 'site_name'):
+            metadata[_k] = BeautifulSoup(metadata.get(_k) or '', 'html.parser').get_text(' ', strip=True)
         # Clean up the data
         metadata['title'] = sanitize_text(metadata['title'], max_length=100) or 'Pa gen tit'
         metadata['description'] = sanitize_text(metadata['description'], max_length=200) or 'Pa gen deskripsyon'
@@ -1879,7 +1866,7 @@ def preview_url():
             'metadata': metadata
         })
 
-    except ValidationError as e:
+    except (ValidationError, UnsafeURL) as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except requests.RequestException as e:
         return jsonify({'success': False, 'message': 'Pa ka aksede URL la (verifye koneksyon ou).'}), 400

@@ -377,10 +377,16 @@
         try {
             const response = await fetch('{{ url_for("gloryah_ia.chat") }}', {
                 method: 'POST',
-                headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+                headers: {'Content-Type': 'application/json', 'Accept': 'application/json',
+                          'X-CSRFToken': '{{ csrf_token() }}'},
                 body: JSON.stringify({prompt: message, mode: 'chat'})
             });
-            const data = await response.json();
+            let data;
+            try {
+                data = await response.json();
+            } catch (parseError) {
+                throw new Error('GlorYah IA pa disponib kounye a. Rafrechi paj la epi eseye ankò.');
+            }
             if (!response.ok || !data.success) {
                 throw new Error(data.error || 'GlorYah IA pa disponib kounye a.');
             }

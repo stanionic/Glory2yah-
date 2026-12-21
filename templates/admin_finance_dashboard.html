@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Finances — Admin{% endblock %}
+{% macro bars(title, values, labels, color, unit) %}
+{% set mx = (values | max) if values else 0 %}
+{% set w = 320 %}{% set h = 110 %}{% set n = values | length %}
+<div class="fd-card">
+  <div class="fd-ct">{{ title }}</div>
+  <svg viewBox="0 0 {{ w }} {{ h + 16 }}" width="100%" role="img" aria-label="{{ title }}">
+    {% for v in values %}
+      {% set bh = ((v / mx) * h) if mx else 0 %}
+      <rect x="{{ loop.index0 * (w / n) + 1 }}" y="{{ h - bh }}" width="{{ (w / n) - 2 }}" height="{{ bh }}" fill="{{ color }}"><title>{{ labels[loop.index0] }} : {{ '{:,.0f}'.format(v) }} {{ unit }}</title></rect>
+    {% endfor %}
+    <line x1="0" y1="{{ h }}" x2="{{ w }}" y2="{{ h }}" stroke="#bbb"/>
+    <text x="0" y="{{ h + 12 }}" font-size="9" fill="#666">{{ labels[0] }}</text>
+    <text x="{{ w }}" y="{{ h + 12 }}" font-size="9" fill="#666" text-anchor="end">{{ labels[-1] }}</text>
+  </svg>
+  <div class="fd-sub">Total : {{ '{:,.0f}'.format(values | sum) }} {{ unit }} · pic : {{ '{:,.0f}'.format(mx) }}</div>
+</div>
+{% endmacro %}
+{% block content %}
+<style>
+.fd{max-width:980px;margin:0 auto;padding:12px}
+.fd h1{color:#1f3a93;font-size:1.3rem;margin:4px 0 12px}
+.fd-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+.fd-k{background:#fff;border:1px solid #d9def0;border-left:4px solid #1f3a93;border-radius:8px;padding:8px 10px}
+.fd-k.gold{border-left-color:#c9a227}.fd-k.warn{border-left-color:#c0392b}
+.fd-k b{display:block;font-size:1.05rem;color:#1f3a93}.fd-k small{color:#555}
+.fd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.fd-card{background:#fff;border:1px solid #d9def0;border-radius:8px;padding:8px}
+.fd-ct{font-weight:600;color:#1f3a93;margin-bottom:4px}.fd-sub{font-size:.8rem;color:#555;margin-top:2px}
+.fd-note{font-size:.8rem;color:#555;margin:10px 0}
+.fd table{width:100%;border-collapse:collapse;font-size:.85rem}.fd th,.fd td{padding:4px 6px;border-bottom:1px solid #e5e8f3;text-align:left}
+</style>
+<div class="fd">
+  <h1>Finances — vue d'ensemble ({{ days }} jours)</h1>
+  <div class="fd-kpis">
+    <div class="fd-k"><small>CA vérifié (HTG)</small><b>{{ '{:,.0f}'.format(s.revenue.verified_htg) }}</b></div>
+    <div class="fd-k gold"><small>En attente de vérification</small><b>{{ '{:,.0f}'.format(s.revenue.pending_verification_htg) }}</b></div>
+    <div class="fd-k gold"><small>Dette Gkach (max, HTG)</small><b>{{ '{:,.0f}'.format(s.gkach_liability.upper_bound_htg_if_all_redeemed) }}</b></div>
+    <div class="fd-k gold"><small>Abonnements payés en Gkach (HTG)</small><b>{{ '{:,.0f}'.format(s.subscriptions_in_gkach.htg_value) }}</b></div>
+    <div class="fd-k"><small>Récompenses créées (HTG)</small><b>{{ '{:,.0f}'.format(s.rewards.minted_htg) }}</b></div>
+    <div class="fd-k"><small>Cash sorti (HTG)</small><b>{{ '{:,.0f}'.format(s.cash_out.paid_htg) }}</b></div>
+    <div class="fd-k {% if s.kpi.reward_cost_ratio is not none and s.kpi.reward_cost_ratio > 0.5 %}warn{% endif %}"><small>Ratio récompenses / CA</small><b>{% if s.kpi.reward_cost_ratio is none %}—{% else %}{{ '{:.0%}'.format(s.kpi.reward_cost_ratio) }}{% endif %}</b></div>
+  </div>
+  <div class="fd-grid">
+    {{ bars('Revenus par jour', series.revenue_htg, series.labels, '#1f3a93', 'HTG') }}
+    {{ bars('Récompenses créées par jour', series.rewards_htg, series.labels, '#c9a227', 'HTG') }}
+    {{ bars('Retraits payés par jour', series.withdrawals_htg, series.labels, '#7f8fc9', 'HTG') }}
+    {{ bars('Nouveaux utilisateurs par jour', series.new_users, series.labels, '#1f3a93', '') }}
+    {{ bars('Clics uniques par jour', series.unique_clicks, series.labels, '#c9a227', '') }}
+  </div>
+  <p class="fd-note">Le CA est daté par la dernière mise à jour de la publicité (le schéma n'a pas de date de vérification de paiement). Les soldes Gkach sont une dette de la plateforme, pas un revenu. Net avant frais : {{ '{:,.0f}'.format(s.kpi.net_cash_before_opex_htg) }} HTG.</p>
+  <div class="fd-card">
+    <div class="fd-ct">Parrains suspects (7 jours)</div>
+    {% if suspects %}
+    <table><tr><th>Parrain</th><th>Clics</th><th>Comptes neufs</th><th>Pic/10 min</th><th>Alertes</th></tr>
+    {% for r in suspects %}<tr><td>{{ r.referrer }}</td><td>{{ r.clicks }}</td><td>{{ '{:.0%}'.format(r.new_account_share) }}</td><td>{{ r.max_clicks_in_10min }}</td><td>{{ r.flags | join(', ') }}</td></tr>{% endfor %}
+    </table>
+    {% else %}<div class="fd-sub">Aucun comportement anormal détecté.</div>{% endif %}
+  </div>
+</div>
+{% endblock %}

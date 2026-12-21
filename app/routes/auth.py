@@ -10,6 +10,7 @@ from app.models.user import User
 from app.models.account_report import AccountReport
 from app.models.otp import OtpCode
 from app.models.user_gkach import UserGkach
+from app.utils import auth_sessions
 from app.utils.validators import (
     validate_whatsapp, validate_email_address, validate_password,
     validate_pseudo, ValidationError
@@ -72,7 +73,7 @@ def _complete_signup(user, *, phone_verified=False):
         current_app.logger.error(
             'Welcome bonus failed for new user %s: %s', user.id, exc, exc_info=True)
 
-    login_user(user, remember=True)
+    auth_sessions.login(user, remember=True)
     session.permanent = True
     session.pop('pending_verify_uid', None)
 
@@ -259,7 +260,9 @@ def _cache_identifier_rate_limit(key_prefix: str, identifier: str, limit: int, w
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
-@limiter.limit("10 per hour")
+# Only SUBMISSIONS count (page views and the redirect back to the form after a refusal used to eat the quota);
+# tunable without a code change: shared mobile/Wi-Fi addresses can legitimately sign up many people.
+@limiter.limit(lambda: current_app.config.get('REGISTER_RATE_LIMIT', '10 per hour'), methods=['POST'])
 def register():
     """User registration"""
     if current_user.is_authenticated:
@@ -279,6 +282,12 @@ def register():
                 len(whatsapp), len(pseudo), len(name),
             )
 
+            # Field lengths match the columns (users.name is VARCHAR(100)): a clear message instead of a
+            # database error on PostgreSQL, and no unbounded text stored.
+            if len(name) > 100:
+                raise ValidationError('Non an twò long (maks 100 karaktè).')
+            if len(bio) > 500:
+                raise ValidationError('Bio a twò long (maks 500 karaktè).')
             # Validate & clean whatsapp FIRST (P1 FIX — validate_whatsapp was never called,
             # which allowed corrupted accounts like "+509" or "+509ABC" to be created,
             # and those accounts could never log in properly).
@@ -473,7 +482,7 @@ def resend_otp():
 # Real brute-force protection is handled by the per-identifier custom limiter
 # (5 failed logins / 5 min) inside this route.
 @auth_bp.route('/login', methods=['GET', 'POST'])
-@limiter.limit("30 per minute")
+@limiter.limit(lambda: current_app.config.get('LOGIN_RATE_LIMIT', '30 per minute'), methods=['POST'])
 def login():
     """User login — P1 bugfixes:
     - PRESERVE the `next` query param across GET → POST → FAIL redirect → success redirect.
@@ -582,7 +591,7 @@ def login():
             except Exception:
                 pass
 
-            login_user(user, remember=True)
+            auth_sessions.login(user, remember=True)
 
             from flask import session as _s
             _s.permanent = True
@@ -736,7 +745,7 @@ def login_otp_verify():
             'resend_in': st.get('resend_in', 0),
         })
 
-    login_user(user, remember=True, force=True)
+    auth_sessions.login(user, remember=True, force=True)
     session.permanent = True
     session['_remember_set'] = True
     session.pop('pending_login_otp_uid', None)
@@ -771,6 +780,10 @@ def logout():
 
     Fix: preserve the '_remember' marker AND the CSRF token through the clear.
     """
+    try:
+        auth_sessions.revoke_current()     # this device's cookies (session AND remember) stop working server-side
+    except Exception as exc:
+        current_app.logger.warning('logout: session revocation failed: %s', exc)
     logout_user()                          # sets session['_remember'] = 'clear'
     remember_marker = session.get('_remember')   # capture BEFORE clear
     csrf_token      = session.get('_csrf_token')
@@ -868,7 +881,9 @@ def change_password():
         
         current_user.set_password(new_password)
         db.session.commit()
-        
+        # A password change must cut every OTHER device (a stolen cookie must not survive it).
+        auth_sessions.revoke_all(current_user.id, keep_sid=auth_sessions.current_sid())
+
         return jsonify({'success': True, 'message': 'Modpas chanje avèk siksè!'})
         
     except ValidationError as e:
@@ -1196,7 +1211,7 @@ def report_account(user_id):
 
 
 @auth_bp.route('/forgot-password', methods=['GET', 'POST'])
-@limiter.limit("5 per hour")
+@limiter.limit(lambda: current_app.config.get('FORGOT_RATE_LIMIT', '5 per hour'), methods=['POST'])
 def forgot_password():
     """Recover an active account with a WhatsApp OTP and a new password."""
     if current_user.is_authenticated:
@@ -1250,6 +1265,7 @@ def forgot_password():
 
             user.set_password(password)
             db.session.commit()
+            auth_sessions.revoke_all(user.id)        # password reset = every existing session is dead
             session.pop('pending_password_reset_uid', None)
             flash('Modpas ou chanje. Konekte ak nouvo modpas ou a.', 'success')
             return redirect(url_for('auth.login'))
@@ -1297,3 +1313,25 @@ def forgot_password():
         )
 
     return render_template('auth/forgot_password.html')
+
+
+@auth_bp.route('/ads/performance')
+@login_required
+def my_ads_performance():
+    """Advertiser dashboard: reach, referral clicks, orders and conversions per ad."""
+    from app.services.ad_performance_service import owner_summary
+    return render_template('auth/ads_performance.html', data=owner_summary(current_user.whatsapp))
+
+
+@auth_bp.route('/ads/<ad_id>/performance.json')
+@login_required
+def ad_performance_json(ad_id):
+    """Same numbers for one ad (owner or admin only)."""
+    from app.models.ad import Ad
+    from app.services.ad_performance_service import ad_performance
+    ad = Ad.query.filter_by(ad_id=ad_id).first()
+    if ad is None:
+        return jsonify(error='not_found'), 404
+    if ad.user_whatsapp != current_user.whatsapp and not getattr(current_user, 'is_admin', False):
+        return jsonify(error='forbidden'), 403
+    return jsonify(ad_performance(ad))

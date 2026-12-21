@@ -365,3 +365,18 @@ class WifiUsageRecord(TenantScoped, BaseModel):
     bytes_down = db.Column(db.BigInteger, nullable=False, default=0)
     bytes_up = db.Column(db.BigInteger, nullable=False, default=0)
     period_end = db.Column(db.DateTime, nullable=False, index=True)
+
+
+class WifiRenewalReminder(db.Model):
+    """One row per renewal reminder already sent to a vendor for a given period end,
+    so a reminder is never sent twice (a renewal moves the end date and re-arms them)."""
+    __tablename__ = 'wifi_renewal_reminders'
+    __table_args__ = (
+        UniqueConstraint('vendor_id', 'period_end_date', 'threshold_days', name='uq_wifi_renewal_reminder'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    vendor_id = db.Column(db.Integer, db.ForeignKey('wifi_vendors.id', ondelete='CASCADE'), nullable=False, index=True)
+    period_end_date = db.Column(db.String(10), nullable=False)   # YYYY-MM-DD
+    threshold_days = db.Column(db.Integer, nullable=False)       # 7, 3, 1, 0 (just expired)
+    sent_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)

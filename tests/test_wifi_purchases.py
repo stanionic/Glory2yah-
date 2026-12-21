@@ -40,6 +40,10 @@ PORTAL = 'http://192.168.1.1:8080'
 def app():
     a = create_app('testing')
     a.config['WTF_CSRF_ENABLED'] = False
+    with a.app_context():
+        from app.wifi.policy import set_policy
+        set_policy('gkach_sales_enabled', 1)     # legacy Gkach-purchase path is under test here
+        db.session.commit()
     yield a
     with a.app_context():
         db.session.remove()
@@ -638,3 +642,37 @@ def test_portal_never_builds_buy_links_to_a_non_https_cloud(app, shop):
     assert 'Achte ak Gkach' not in call(shop.portal, 'GET', '/')[2]
     shop.agent.engine.store.set('cloud_base_url', 'javascript:alert(1)')
     assert 'javascript' not in call(shop.portal, 'GET', '/')[2]
+
+
+# ===================== direct sales: vendors are never paid in Gkach =====================
+def _gkach_sales(app, value):
+    from app.wifi.policy import set_policy
+    with app.app_context():
+        set_policy('gkach_sales_enabled', value)
+        db.session.commit()
+
+
+def test_gkach_sales_are_off_by_default_in_policy():
+    from app.wifi.policy import DEFAULTS
+    assert DEFAULTS['gkach_sales_enabled'] == 0
+
+
+def test_new_gkach_purchases_are_refused_when_sales_are_disabled(app, shop):
+    bid, bwa = _buyer(app, 1000)
+    _gkach_sales(app, 0)
+    r = buy(app, bid, shop)
+    assert r.status_code == 403
+    assert bal(app, bwa) == 1000 and bal(app, shop.vendor_wa) == 0           # nothing debited, vendor unpaid
+    with app.app_context():
+        assert WifiPurchase.query.count() == 0
+    html = _login(app, bid).get(f'/wifi/buy?gw={shop.gw_uid}&pkg={shop.paid}&d={shop.agent.engine.tag_for(MAC1)}')
+    assert html.status_code == 404                                           # buy page shows no offer
+
+
+def test_purchase_already_held_still_settles_after_gkach_sales_are_disabled(app, shop):
+    bid, bwa = _buyer(app, 1000)
+    ticket = buy(app, bid, shop).json['purchase']['ticket']                  # bought while enabled
+    _gkach_sales(app, 0)                                                     # owner switches the model off
+    assert send_ticket(shop, ticket)[0] == 200
+    assert shop.agent.run_once()['synced'] == 1
+    assert bal(app, shop.vendor_wa) == 50 and bal(app, bwa) == 950           # no money stuck in escrow

@@ -14,7 +14,7 @@ os.makedirs(f"{OUT}/desktop", exist_ok=True)
 
 # ---- Demo accounts (from seed + app bootstrap) ----
 SELLER = {"identifier": "+50937000001", "password": "demo123", "pseudo": "DemoShop"}
-ADMIN = {"identifier": "Admin509", "password": "StanGlory2YahPub1986"}
+ADMIN = {"identifier": "Admin509", "password": __import__('os').environ.get('ADMIN_PASSWORD', '')}
 STAN = {"identifier": "StanD", "password": "pass123"}
 
 def login(page, account):

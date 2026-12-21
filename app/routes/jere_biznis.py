@@ -21,6 +21,8 @@ from app.models.jere_biznis import (
     JereBiznisSubscription,
     JereBiznisSyncOperation,
 )
+from sqlalchemy.exc import IntegrityError
+from app.models.gkach_transaction import GkachTransaction
 from app.services.gkach_service import GkachService
 from app.utils.validators import ValidationError
 
@@ -133,6 +135,32 @@ def _get_or_create_subscription(user_id, create=False):
     return sub
 
 
+def _subscription_lapsed(owner_user_id):
+    """True when enforcement is ON and the owner's trial/subscription ended more
+    than JB_GRACE_DAYS ago. Never true while ACTIVE/TRIAL or when enforcement is off."""
+    from flask import current_app
+    if not int(current_app.config.get("JB_ENFORCE_SUBSCRIPTION", 0) or 0):
+        return False
+    sub = JereBiznisSubscription.query.filter_by(user_id=str(owner_user_id)).first()
+    if sub is None:
+        return False                      # the trial starts with the first vitrine
+    now = datetime.now(timezone.utc)
+    if sub.compute_status(now) != JereBiznisSubscription.STATUS_EXPIRED:
+        return False
+    ends = [d for d in (_as_utc(sub.expiration), _as_utc(sub.trial_end)) if d]
+    if not ends:
+        return False
+    grace = int(current_app.config.get("JB_GRACE_DAYS", 7) or 0)
+    return now >= max(ends) + timedelta(days=grace)
+
+
+def _lapsed_response():
+    return jsonify(
+        error="Abònman Jere Biznis ekspire. Peye 500 Gkach pou reaktive vitrin ou (done ou yo an sekirite).",
+        code="subscription_expired",
+    ), 402
+
+
 def _page_admin_role(page, user_id):
     """Role of a user on a page. Ownership wins, so vitrines created before
     the jb_admins table existed remain fully usable."""
@@ -233,7 +261,7 @@ def dashboard():
 @jere_biznis_web.get("/site/<slug>")
 def public_landing_page(slug):
     page = JereBiznisLandingPage.query.filter_by(slug=slug, published=True).first()
-    if not page:
+    if not page or _subscription_lapsed(page.owner_user_id):
         abort(404)
     return render_template("landing_page.html", page=page)
 
@@ -349,37 +377,68 @@ def subscription_pay():
     idem = str(data.get("idempotency_key", "") or "").strip()
     if months < 1 or months > 120:
         return jsonify(error="Mois dwe yon nonb ant 1 ak 120."), 400
-    if not idem:
-        return jsonify(error="idempotency_key obligatwa."), 400
+    if not idem or len(idem) > 256:
+        return jsonify(error="idempotency_key obligatwa (maks 256 karaktè)."), 400
+    if len(idem) > 64:
+        import hashlib
+        idem = "k-" + hashlib.sha256(idem.encode()).hexdigest()[:48]      # stable: same intent, same key
 
-    # Idempotency / replay protection - never trust the client.
-    previous = JereBiznisPayment.query.filter_by(idempotency_key=idem).first()
-    if previous is not None:
+    uid = str(current_user.id)
+    # Keys are scoped PER USER (stored as "<user_id>:<key>"): one user can never
+    # replay, collide with or read another user's payment. Legacy raw keys of
+    # the same user are still honoured.
+    scoped_key = f"{uid}:{idem}"
+
+    def _replay():
+        prev = JereBiznisPayment.query.filter(
+            JereBiznisPayment.user_id == uid,
+            JereBiznisPayment.idempotency_key.in_([scoped_key, idem])).first()
+        if prev is None:
+            return None
         return jsonify(
             status="already_processed",
-            transaction_id=previous.transaction_id,
-            months=previous.months,
-            amount_gkach=previous.amount_gkach,
+            transaction_id=prev.transaction_id,
+            months=prev.months,
+            amount_gkach=prev.amount_gkach,
         )
 
-    sub = _get_or_create_subscription(str(current_user.id), create=True)
-    now = datetime.now(timezone.utc)
-    amount = months * (sub.monthly_price_gkach or JB_PRICE_GKACH)
+    replayed = _replay()
+    if replayed is not None:
+        return replayed
 
     whatsapp = getattr(current_user, "whatsapp", None)
     if not whatsapp:
         return jsonify(error="Pa gen kont Gkach pou kont sa a."), 400
+
+    _get_or_create_subscription(uid, create=True)
+    db.session.commit()
+    # Serialise payments of one user on ANY database: write first (SQLite ignores FOR UPDATE).
+    db.session.query(JereBiznisSubscription).filter_by(user_id=uid).update(
+        {JereBiznisSubscription.id: JereBiznisSubscription.id}, synchronize_session=False)
+    sub = (db.session.query(JereBiznisSubscription)
+           .filter_by(user_id=uid).with_for_update().one())
+    now = datetime.now(timezone.utc)
+    monthly = sub.monthly_price_gkach or JB_PRICE_GKACH
+    amount = months * monthly
+
+    # ONE transaction: debit + ledger + extension + payment row. Nothing is
+    # committed until everything succeeded; any failure rolls the debit back.
+    ref = str(uuid.uuid4())
     try:
         GkachService.deduct_balance(
-            whatsapp,
-            amount,
-            f"Jere Biznis: {months} mois x {sub.monthly_price_gkach or JB_PRICE_GKACH} Gkach",
+            whatsapp, amount,
+            f"Jere Biznis: {months} mois x {monthly} Gkach ref={ref}",
+            transaction_type="jere_biznis_subscription", _commit=False,
         )
     except (ValueError, ValidationError) as e:
         db.session.rollback()
         return jsonify(
             error=f"Balans Gkach ou pa sufizan oswa kont Gkach pa jwenn. ({e})"
         ), 400
+    ledger = GkachTransaction.query.filter(
+        GkachTransaction.user_whatsapp == whatsapp,
+        GkachTransaction.transaction_type == "jere_biznis_subscription",
+        GkachTransaction.description.like(f"%ref={ref}")).one()
 
     # Extension stacks on the current expiration (or trial end / now).
     exp = _as_utc(sub.expiration)
@@ -395,15 +454,25 @@ def subscription_pay():
     sub.status = JereBiznisSubscription.STATUS_ACTIVE
     sub.last_verified_at = now
     payment = JereBiznisPayment(
-        user_id=str(current_user.id),
-        transaction_id=str(data.get("wallet_transaction_id") or f"jb-{uuid.uuid4()}"),
-        idempotency_key=idem,
+        user_id=uid,
+        # Server-generated and tied to the Gkach ledger: a client-supplied
+        # wallet_transaction_id is ignored on purpose.
+        transaction_id=ledger.transaction_id,
+        idempotency_key=scoped_key,
         months=months,
-        monthly_price_gkach=sub.monthly_price_gkach or JB_PRICE_GKACH,
+        monthly_price_gkach=monthly,
         amount_gkach=amount,
     )
     db.session.add(payment)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()            # the debit is rolled back with it
+        replayed = _replay()
+        if replayed is not None:
+            return replayed
+        return jsonify(error="Peman an ap trete deja. Eseye ankò nan kèk segonn."), 409
+    GkachService._invalidate_balance_cache(whatsapp)
     return jsonify(
         status="success",
         months=months,
@@ -441,6 +510,8 @@ def get_landing_page(pid):
 @jere_biznis_api.post("/landing-pages")
 @login_required
 def create_landing_page():
+    if _subscription_lapsed(current_user.id):
+        return _lapsed_response()
     data = request.get_json(silent=True) or {}
     business_name = str(data.get("business_name", "")).strip()
     business_type = str(data.get("business_type", "")).strip().lower()
@@ -477,6 +548,8 @@ def create_landing_page():
 @login_required
 def update_landing_page(pid):
     page, _role = _require_page(pid, str(current_user.id))
+    if _subscription_lapsed(page.owner_user_id):
+        return _lapsed_response()
     data = request.get_json(silent=True) or {}
     business_name = str(data.get("business_name", page.business_name)).strip()
     business_type = str(data.get("business_type", page.business_type)).strip().lower()
@@ -498,6 +571,8 @@ def patch_landing_page(pid):
     page, _role = _require_page(pid, str(current_user.id))
     data = request.get_json(silent=True) or {}
     if "published" in data:
+        if data["published"] and _subscription_lapsed(page.owner_user_id):
+            return _lapsed_response()      # unpublishing is always allowed
         page.published = bool(data["published"])
     db.session.commit()
     return jsonify(_page_detail(page, str(current_user.id)))
@@ -529,6 +604,8 @@ def list_admins(pid):
 @login_required
 def add_admin(pid):
     page, role = _require_page(pid, str(current_user.id))
+    if _subscription_lapsed(page.owner_user_id):
+        return _lapsed_response()
     if role != JereBiznisAdmin.ROLE_OWNER:
         return jsonify(error="Se sèlman mèt biznis la ki ka ajoute ko-admin."), 403
 

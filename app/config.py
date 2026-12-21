@@ -257,15 +257,57 @@ class Config:
     BCRYPT_LOG_ROUNDS = 12
 
     RATELIMIT_STRATEGY = 'fixed-window'
-    RATELIMIT_DEFAULT = "200 per day, 50 per hour"
+    # General per-IP flood guard for PAGES (static files and sockets are exempt, see app/__init__.py). It used to be
+    # "200 per day, 50 per hour" for EVERYTHING: one home page view = 16 requests, i.e. ~3 page views/hour per IP before a
+    # 429, worse on shared mobile addresses. Sensitive routes (login, register, payments...) keep their own strict limits.
+    RATELIMIT_DEFAULT = os.environ.get('GLOBAL_RATE_LIMIT', '5000 per day, 1500 per hour')
 
     # Rewards / anti-fraud. Env-overridable so the caps can be tuned on Render
     # without a code change (e.g. raise GKACH_MAX_CLICKS_PER_IP on CGNAT mobile
     # networks where many real users share one public IP).
     GKACH_REWARD_AMOUNT = int(os.environ.get('GKACH_REWARD_AMOUNT') or 10)
+    # Reward budget per batch = this % of the publication fees of the batch's ads.
+    # Once spent, clicks are still recorded but no further reward is minted.
+    # 0 disables the cap (previous behaviour).
+    GKACH_REWARD_BUDGET_PCT = int(os.environ.get('GKACH_REWARD_BUDGET_PCT') or 40)
+    # Jere Biznis: 1 = a vitrine whose trial/subscription ended more than JB_GRACE_DAYS ago is
+    # taken offline and cannot be edited until the 500 Gkach/month subscription is paid again.
+    # Data is never deleted. Keep 0 until you have announced it to existing users.
+    JB_ENFORCE_SUBSCRIPTION = int(os.environ.get('JB_ENFORCE_SUBSCRIPTION') or 0)
+    JB_GRACE_DAYS = int(os.environ.get('JB_GRACE_DAYS') or 7)
+    # GADE TV stays FREE: 1 (default) makes the admin Gkach-balance gate inert. 0 re-enables it.
+    GADE_TV_FREE = os.environ.get('GADE_TV_FREE', '1') != '0'
+    # Cookies issued BEFORE revocable sessions existed ('<id>' without '.<sid>') are still accepted by default.
+    # Set 0 a few days after deploying (once active users have logged in again) so old/stolen ones stop working.
+    AUTH_ACCEPT_LEGACY_COOKIES = os.environ.get('AUTH_ACCEPT_LEGACY_COOKIES', '1') != '0'
+    # Per-IP limits on form SUBMISSIONS (flask-limiter syntax). Raise REGISTER_RATE_LIMIT for events/classrooms where many
+    # people sign up from one shared address; the per-account login lockout and per-phone OTP limits still apply.
+    REGISTER_RATE_LIMIT = os.environ.get('REGISTER_RATE_LIMIT', '10 per hour')
+    LOGIN_RATE_LIMIT = os.environ.get('LOGIN_RATE_LIMIT', '30 per minute')
+    FORGOT_RATE_LIMIT = os.environ.get('FORGOT_RATE_LIMIT', '5 per hour')
+    # Bank: max loans a member can have pending/active at once (0 = unlimited).
+    BANK_MAX_OPEN_LOANS = int(os.environ.get('BANK_MAX_OPEN_LOANS') or 1)
+    # GLORYAH IA: any OpenAI-compatible endpoint (e.g. a self-hosted FreeLLMAPI proxy:
+    # LLM_BASE_URL=http://host:3001/v1). Unset => the local SmartFallback engine is used.
+    LLM_BASE_URL = os.environ.get('LLM_BASE_URL', '').strip()
+    LLM_API_KEY = os.environ.get('LLM_API_KEY', '').strip()
+    LLM_MODEL = os.environ.get('LLM_MODEL', 'auto').strip() or 'auto'
+    LLM_TIMEOUT = float(os.environ.get('LLM_TIMEOUT') or 25)
+    LLM_MAX_TOKENS = int(os.environ.get('LLM_MAX_TOKENS') or 400)
+    GLORYAH_IA_DAILY_QUOTA = int(os.environ.get('GLORYAH_IA_DAILY_QUOTA') or 20)       # per user/day, 0 = off
+    GLORYAH_IA_MONTHLY_TOKEN_BUDGET = int(os.environ.get('GLORYAH_IA_MONTHLY_TOKEN_BUDGET') or 0)  # global, 0 = off
+    # Konferans: seconds between server-side sweeps that lock rooms past the free window
+    # without an active plan (independent of browsers). 0 disables the sweep.
+    KONFERANS_BILLING_WATCH_SECONDS = int(os.environ.get('KONFERANS_BILLING_WATCH_SECONDS') or 60)
     GKACH_CLICKS_REQUIRED = int(os.environ.get('GKACH_CLICKS_REQUIRED') or 100)
     GKACH_MAX_CLICKS_PER_IP = int(os.environ.get('GKACH_MAX_CLICKS_PER_IP') or 3)
     GKACH_MAX_CLICKS_PER_DEVICE = int(os.environ.get('GKACH_MAX_CLICKS_PER_DEVICE') or 1)
+    # Velocity guard: max unique clicks accepted per (batch, referrer) per rolling hour.
+    # Abnormal bursts are rejected and logged ('velocity_limit'). 0 disables.
+    GKACH_MAX_CLICKS_PER_HOUR = int(os.environ.get('GKACH_MAX_CLICKS_PER_HOUR') or 60)
+    # When 1, only clickers whose phone is OTP-verified count as validated clicks.
+    # Keep 0 until OTP verification is rolled out to your users (else most clicks are refused).
+    GKACH_REQUIRE_VERIFIED_CLICKER = int(os.environ.get('GKACH_REQUIRE_VERIFIED_CLICKER') or 0)
 
     # Per-AD sharing rewards (click / share / purchase). A connected user shares
     # one ad with a signed referral link and earns each time that ad is clicked,

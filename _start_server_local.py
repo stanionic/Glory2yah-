@@ -8,7 +8,7 @@ os.environ.setdefault('FLASK_ENV', 'development')
 os.environ.setdefault('SECRET_KEY', 'glory2yah_secret_key_2024_secure_token_32chars_long')
 os.environ.setdefault('ADMIN_WHATSAPP', '+50942882076')
 os.environ.setdefault('ADMIN_PSEUDO',   '+50942882076')
-os.environ.setdefault('ADMIN_PASSWORD', 'StanGlory2YahPub1986')
+# ADMIN_PASSWORD must be provided via the environment (no default).
 os.environ['PYTHONUNBUFFERED'] = '1'
 os.environ['PYTHONIOENCODING'] = 'utf-8'
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'

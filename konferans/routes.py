@@ -1,3 +1,4 @@
+import re
 from flask import Blueprint, render_template, request, jsonify, session, send_from_directory, current_app, url_for, redirect
 from flask_socketio import emit, join_room, leave_room
 from flask_login import login_required, current_user
@@ -9,6 +10,7 @@ from app.models import (
 from app.utils.security import admin_required
 from app.services.gkach_service import GkachService
 from app.utils.validators import ValidationError
+import hashlib
 import uuid
 import os
 import json
@@ -566,7 +568,10 @@ def _safe_billing_gate(room):
 
 def _broadcast_billing(room_id, room=None):
     """Push the authoritative billing state to the room and lock it if needed."""
-    from flask_socketio import emit as _so_emit
+    from app import socketio as _sio
+
+    def _so_emit(event, data, room=None):      # works with or without a request context
+        _sio.emit(event, data, room=room)
     try:
         if room is None:
             room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
@@ -622,14 +627,62 @@ def _stop_room_media_for_billing(room_id, room):
 
 
 def _billing_locked_for(room_id):
-    """Cheap check used by join/stream gates; recomputes from the DB."""
+    """Authoritative check used by recording / live-stream gates: recomputed from the DB
+    on every call (a cached flag only changes when a browser pings, so it can be stale)."""
     try:
-        state = active_rooms.get(room_id, {})
-        if state.get('billing_locked'):
-            return True
+        room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
+        if room is not None:
+            gate = _billing_gate(room)
+            active_rooms.setdefault(room_id, {'participants': [], 'is_recording': False})
+            active_rooms[room_id]['billing_locked'] = gate['locked']
+            return bool(gate['locked'])
     except Exception:
         pass
-    return False
+    # Fallback on the last known state when the DB check itself failed.
+    try:
+        return bool(active_rooms.get(room_id, {}).get('billing_locked'))
+    except Exception:
+        return False
+
+
+def enforce_billing_once():
+    """Server-side sweep: lock every running room whose free window is over and whose owner
+    has no active plan (stops relay + recording, notifies the room). Independent of browsers.
+    Returns the number of rooms currently locked."""
+    locked = 0
+    for room_id in list(active_rooms.keys()):
+        try:
+            gate = _broadcast_billing(room_id)
+            if gate and gate['locked']:
+                locked += 1
+        except Exception as e:
+            print(f"[konferans/billing] sweep failed for {room_id}: {e}")
+    return locked
+
+
+_billing_watcher_started = False
+
+
+def start_billing_watcher(app, interval=None):
+    """Start ONE background sweep (default every 60 s). Disabled under TESTING or interval<=0."""
+    global _billing_watcher_started
+    interval = int(interval if interval is not None
+                   else app.config.get('KONFERANS_BILLING_WATCH_SECONDS', 60) or 0)
+    if _billing_watcher_started or interval <= 0 or app.config.get('TESTING'):
+        return False
+    from app import socketio as _sio
+
+    def _loop():
+        while True:
+            _sio.sleep(interval)
+            try:
+                with app.app_context():
+                    enforce_billing_once()
+            except Exception as e:                # never let the watcher die
+                print(f"[konferans/billing] watcher error: {e}")
+    _sio.start_background_task(_loop)
+    _billing_watcher_started = True
+    return True
 
 
 # =====================================================================
@@ -761,8 +814,10 @@ def _notify_owner_of_download_request(room, participant_name, recording, req_id)
     except Exception as e:
         print(f"[konferans/dl] whatsapp notify failed: {e}")
 
-def register_socketio_handlers(socketio):
+def register_socketio_handlers(socketio, app=None):
     """Register all socketio event handlers"""
+    if app is not None:
+        start_billing_watcher(app)
     
     @socketio.on('join')
     def handle_join(data):
@@ -2563,10 +2618,19 @@ def room(room_code):
                 error_code=404,
             ), 404
 
-        user_name = request.args.get('user_name') or request.form.get('user_name') or 'Envite'
+        # Display name: the one typed in the lobby, else the ACCOUNT name for a logged-in member
+        # (they all showed up as 'Envite' before), else 'Envite'. Never empty, max 60 chars.
+        account_name = ''
+        if current_user.is_authenticated:
+            account_name = (current_user.name or current_user.pseudo or '').strip()
+        user_name = (request.args.get('user_name') or request.form.get('user_name')
+                     or account_name or 'Envite').strip()[:60] or 'Envite'
 
         # Owner status must come from the authenticated account, never a name.
         is_owner = _room_owner(room)
+        # Names are client-chosen: nobody but the owner may display the owner's name (impersonation).
+        if not is_owner and (room.creator_name or '').strip().lower() == user_name.lower():
+            user_name = f'{user_name} (envite)'[:60]
 
         # ACCESS-CODE GATE: protected rooms must be proven before the room
         # page is served (owner + admin bypass). The session flag is what the
@@ -2781,6 +2845,8 @@ def pay_subscription():
             window = int(datetime.utcnow().timestamp() // 120)
             idem = (f'auto-{getattr(current_user, "id", 0)}-'
                     f'{data.get("room_id") or ""}-{months}-{window}')
+            if len(idem) > 64:      # derived key: keep it stable but short
+                idem = 'auto-' + hashlib.sha256(idem.encode()).hexdigest()[:48]
         code, payload = konf_sub.pay_months(current_user, months, idem,
                                             room_id=data.get('room_id'))
         return jsonify(payload), code
@@ -2810,6 +2876,8 @@ def charge_gkach_hour(room_id):
         # Stable for two minutes: a stale tab that retries cannot double-charge.
         window = int(datetime.utcnow().timestamp() // 120)
         idem = f'legacy-{getattr(current_user, "id", 0)}-{room_id}-{window}'
+        if len(idem) > 64:
+            idem = 'legacy-' + hashlib.sha256(idem.encode()).hexdigest()[:48]
         code, payload = konf_sub.pay_months(current_user, 1, idem, room_id=room_id)
         if payload.get('success'):
             # Keep the legacy response shape so stale tabs stay happy.
@@ -3360,6 +3428,143 @@ def register_device_recording():
         return jsonify({'success': False, 'message': 'Erè nan anrejistreman metadata la.'}), 500
 
 
+def _clean_display_text(value, max_len):
+    """Single-line plain text for the room window: no markup, no control characters, bounded."""
+    text = re.sub(r'<[^>]*>', ' ', str(value or ''))
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', text)
+    return re.sub(r'\s+', ' ', text).strip()[:max_len]
+
+
+def _display_owner_room(room_id):
+    room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
+    if not room:
+        return None, (jsonify({'success': False, 'message': 'Sal sa pa egziste.'}), 404)
+    if not _room_owner(room) and not getattr(current_user, 'is_admin', False):
+        return None, (jsonify({'success': False, 'message': 'Se sèl pwopriyetè a ki ka chanje sal la.'}), 403)
+    return room, None
+
+
+@konferans_bp.route('/api/room/<room_id>/display', methods=['POST'])
+@login_required
+def update_room_display(room_id):
+    """Owner (or admin) sets the room SUBTITLE and the SCROLLING TEXT shown to everyone; persisted and pushed live."""
+    room, err = _display_owner_room(room_id)
+    if err:
+        return err
+    data = request.get_json(silent=True) or request.form or {}
+    subtitle = _clean_display_text(data.get('subtitle'), 120)
+    ticker = _clean_display_text(data.get('ticker_text'), 300)
+    try:
+        room.room_subtitle = subtitle or None
+        room.ticker_text = ticker or None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'success': False, 'message': 'Pa ka sove tèks la kounye a.'}), 500
+    payload = {'room_id': room_id, 'subtitle': subtitle, 'ticker_text': ticker}
+    try:
+        from app import socketio as _sio
+        _sio.emit('room_display', payload, room=room_id)
+    except Exception as exc:                                  # the value is saved even if the live push fails
+        current_app.logger.warning('room_display broadcast failed: %s', exc)
+    return jsonify({'success': True, **payload})
+
+
+_FRAME_MAX_MB = 2
+_FRAME_MAX_DIM = 4096
+_FRAME_MIN_W, _FRAME_MIN_H = 100, 50
+
+
+def _frame_folder():
+    folder = os.path.join(current_app.static_folder, 'uploads', 'konferans', 'frames')
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _delete_frame_file(url):
+    """Remove a previously stored frame file (only inside our frames folder)."""
+    try:
+        if url and url.startswith('/static/uploads/konferans/frames/'):
+            path = os.path.join(_frame_folder(), os.path.basename(url))
+            if os.path.isfile(path):
+                os.remove(path)
+    except Exception:
+        pass
+
+
+def _broadcast_frame(room_id, url):
+    try:
+        from app import socketio as _sio
+        _sio.emit('room_frame', {'room_id': room_id, 'url': url or ''}, room=room_id)
+    except Exception as exc:
+        current_app.logger.warning('room_frame broadcast failed: %s', exc)
+
+
+@konferans_bp.route('/api/room/<room_id>/frame', methods=['POST'])
+@login_required
+@limiter.limit('20 per hour')
+def upload_room_frame(room_id):
+    """Owner uploads a transparent PNG frame shown over the video area of the room for EVERYONE.
+
+    Checked (extension, size, real PNG signature, dimensions) and RE-ENCODED with Pillow, so metadata, trailing bytes
+    and polyglot payloads never reach disk."""
+    room, err = _display_owner_room(room_id)
+    if err:
+        return err
+    f = request.files.get('frame')
+    if not f or not f.filename:
+        return jsonify({'success': False, 'message': 'Chwazi yon fichye PNG.'}), 400
+    from app.utils.validators import validate_file_upload, ValidationError as _UploadError
+    try:
+        validate_file_upload(f, {'png'}, max_size_mb=_FRAME_MAX_MB)
+    except _UploadError as ue:
+        return jsonify({'success': False, 'message': str(ue)}), 400
+    from PIL import Image
+    try:
+        f.stream.seek(0)
+        img = Image.open(f.stream)
+        if img.format != 'PNG':
+            raise ValueError('not a PNG')
+        w, h = img.size                                   # header only: checked BEFORE decoding (decompression bombs)
+        if w > _FRAME_MAX_DIM or h > _FRAME_MAX_DIM or w < _FRAME_MIN_W or h < _FRAME_MIN_H:
+            return jsonify({'success': False, 'message': f'Dimansyon yo dwe ant {_FRAME_MIN_W}x{_FRAME_MIN_H} ak {_FRAME_MAX_DIM}x{_FRAME_MAX_DIM} piksèl.'}), 400
+        img.load()
+        img = img.convert('RGBA')
+    except Exception:
+        return jsonify({'success': False, 'message': 'Imaj PNG la pa valid.'}), 400
+    safe_room = re.sub(r'[^A-Za-z0-9_-]', '', room.room_id)[:40]
+    name = f'{safe_room}-{uuid.uuid4().hex[:10]}.png'
+    try:
+        img.save(os.path.join(_frame_folder(), name), 'PNG', optimize=True)
+    except Exception:
+        return jsonify({'success': False, 'message': 'Pa ka sove kadr la.'}), 500
+    old = room.frame_png
+    try:
+        room.frame_png = f'/static/uploads/konferans/frames/{name}'
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        _delete_frame_file(f'/static/uploads/konferans/frames/{name}')
+        return jsonify({'success': False, 'message': 'Pa ka sove kadr la.'}), 500
+    _delete_frame_file(old)
+    _broadcast_frame(room_id, room.frame_png)
+    return jsonify({'success': True, 'url': room.frame_png})
+
+
+@konferans_bp.route('/api/room/<room_id>/frame/remove', methods=['POST'])
+@login_required
+def remove_room_frame(room_id):
+    room, err = _display_owner_room(room_id)
+    if err:
+        return err
+    old = room.frame_png
+    room.frame_png = None
+    db.session.commit()
+    _delete_frame_file(old)
+    _broadcast_frame(room_id, '')
+    return jsonify({'success': True, 'url': ''})
+
+
 @konferans_bp.route('/api/room/<room_id>/allow_download', methods=['POST'])
 @login_required
 def set_allow_download(room_id):
@@ -3558,7 +3763,8 @@ def download_recording(filename):
         return "Erè nan telechajman dosye a.", 500
 
 
-_ALLOWED_MEDIA_EXTS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico',
+# '.svg' is deliberately NOT allowed: an SVG can carry <script> and would run in our own origin.
+_ALLOWED_MEDIA_EXTS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
                         '.mp4', '.webm', '.mov', '.m4v', '.avi', '.mkv',
                         '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac',
                         '.pdf', '.doc', '.docx', '.txt'}
@@ -3607,6 +3813,14 @@ def upload_media():
         ext = os.path.splitext(fname)[1].lower()
         if ext not in _ALLOWED_MEDIA_EXTS:
             return jsonify({'success': False, 'message': 'Tip dosye pa pèmèt.'}), 400
+
+        # Content checks BEFORE anything is written: size, magic number for images/video/PDF,
+        # double extensions and dangerous types (an HTML file named photo.png is refused).
+        from app.utils.validators import validate_file_upload, ValidationError as _UploadError
+        try:
+            validate_file_upload(file, {e.lstrip('.') for e in _ALLOWED_MEDIA_EXTS}, max_size_mb=_MAX_MEDIA_MB)
+        except _UploadError as ue:
+            return jsonify({'success': False, 'message': str(ue)}), 400
 
         # Pre-check content_length (fast-fail before disk I/O)
         max_bytes = _MAX_MEDIA_MB * 1024 * 1024

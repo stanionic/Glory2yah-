@@ -3,8 +3,8 @@ F                                                                        [100%]
 __________ test_admin_credentials_are_not_hardcoded_public_defaults ___________
 tests\test_admin_security.py:14: in test_admin_credentials_are_not_hardcoded_public_defaults
     assert cfg.ADMIN_PASSWORD in (None, '') is False
-E   AssertionError: assert 'StanGlory2YahPub1986' in (None, '')
-E    +  where 'StanGlory2YahPub1986' = <app.config.Config object at 0x00000119D1CD9710>.ADMIN_PASSWORD
+E   AssertionError: assert '[REDACTED]' in (None, '')
+E    +  where '[REDACTED]' = <app.config.Config object at 0x00000119D1CD9710>.ADMIN_PASSWORD
 ============================== warnings summary ===============================
 .venv\Lib\site-packages\flask_wtf\recaptcha\widgets.py:2
 .venv\Lib\site-packages\flask_wtf\recaptcha\widgets.py:2

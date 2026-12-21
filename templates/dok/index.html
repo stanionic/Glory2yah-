@@ -1,12 +1,13 @@
 <!DOCTYPE html>
 <html lang="ht">
 <head>
+    {% include '_csrf_fetch_guard.html' %}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="description" content="Dòk GlorYah se yon aplikasyon medikal ki itilize entèlijans atifisyèl (IA) pou ede moun jwenn enfòmasyon sou sante yo an kreyòl">
     <meta name="theme-color" content="#2563eb">
     <title>Dòk GlorYah - Asistan Sante IA</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/dok_style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('dok.static', filename='style.css') }}">
 </head>
 <body>
     <div class="container">
@@ -200,7 +201,14 @@
         // Fonction pour formater le texte (simple markdown)
         function formatResponse(text) {
             // Remplacer les retours à la ligne par des <br>
-            let formatted = text.replace(/\n/g, '<br>');
+            // Escape generated text before applying the small markdown subset (XSS protection).
+            let formatted = String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+            formatted = formatted.replace(/\n/g, '<br>');
             
             // Remplacer **texte** par <strong>texte</strong>
             formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');

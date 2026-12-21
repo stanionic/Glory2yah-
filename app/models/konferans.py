@@ -23,6 +23,10 @@ class KonferansRoom(BaseModel):
     lesson_id = db.Column(db.Integer, nullable=True)
     scheduled_at = db.Column(db.DateTime, nullable=True)
     started_at = db.Column(db.DateTime, nullable=True)
+    # Room window structure: title (room_name), SUBTITLE, a SCROLLING TEXT line (ticker) and a PNG FRAME - owner-editable.
+    room_subtitle = db.Column(db.String(160), nullable=True)
+    ticker_text = db.Column(db.String(400), nullable=True)
+    frame_png = db.Column(db.String(255), nullable=True)      # URL of the owner's transparent PNG frame under /static/uploads
     ended_at = db.Column(db.DateTime, nullable=True)
     max_participants = db.Column(db.Integer, default=50)
     mic_locked = db.Column(db.Boolean, default=False)
@@ -247,3 +251,19 @@ class KonferansPayment(BaseModel):
         except Exception:
             pass
         return data
+
+
+class KonferansReminder(db.Model):
+    """One row per expiry reminder already sent (never twice for the same end date;
+    a renewal moves the date and re-arms the reminders)."""
+
+    __tablename__ = "konferans_reminders"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "expiry_date", "threshold_days", name="uq_konferans_reminder"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expiry_date = db.Column(db.String(10), nullable=False)        # YYYY-MM-DD
+    threshold_days = db.Column(db.Integer, nullable=False)        # 7, 3, 1, 0 (just expired)
+    sent_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Pèfòmans piblisite mwen{% endblock %}
+{% block content %}
+<style>
+.ap{max-width:900px;margin:0 auto;padding:12px}
+.ap h1{color:#1f3a93;font-size:1.25rem;margin:4px 0 10px}
+.ap-tot{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:12px}
+.ap-k{background:#fff;border:1px solid #d9def0;border-left:4px solid #1f3a93;border-radius:8px;padding:8px 10px}
+.ap-k.gold{border-left-color:#c9a227}.ap-k b{display:block;color:#1f3a93;font-size:1.05rem}.ap-k small{color:#555}
+.ap-ad{background:#fff;border:1px solid #d9def0;border-radius:8px;padding:10px;margin-bottom:10px}
+.ap-ad h2{font-size:1rem;margin:0 0 6px;color:#1f3a93}.ap-ad .st{font-size:.75rem;color:#666}
+.ap-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;font-size:.85rem;margin-top:6px}
+.ap-row div{background:#f5f7fc;border-radius:6px;padding:6px}.ap-row b{display:block;color:#1f3a93}
+</style>
+<div class="ap">
+  <h1>Pèfòmans piblisite mwen yo</h1>
+  <div class="ap-tot">
+    <div class="ap-k"><small>Piblisite</small><b>{{ data.totals.ads }}</b></div>
+    <div class="ap-k"><small>Vi</small><b>{{ data.totals.views }}</b></div>
+    <div class="ap-k"><small>Klik inik (pataj)</small><b>{{ data.totals.unique_referral_clicks }}</b></div>
+    <div class="ap-k"><small>Kòmand kòmanse</small><b>{{ data.totals.orders_started }}</b></div>
+    <div class="ap-k gold"><small>Vant konplete</small><b>{{ data.totals.conversions }}</b></div>
+    <div class="ap-k gold"><small>Revni (Gkach)</small><b>{{ data.totals.revenue_gkach }}</b></div>
+  </div>
+  {% for a in data.ads %}
+  <div class="ap-ad">
+    <h2>{{ a.title }}</h2>
+    <div class="st">Admin: {{ a.status.admin }} · Peman: {{ a.status.payment }}</div>
+    <div class="ap-row">
+      <div>Vi<b>{{ a.reach.views }}</b></div>
+      <div>Klik inik<b>{{ a.reach.unique_referral_clicks }}</b></div>
+      <div>Pataj<b>{{ a.reach.shares }}</b></div>
+      <div>Like<b>{{ a.engagement.likes }}</b></div>
+      <div>Kòmantè<b>{{ a.engagement.comments }}</b></div>
+      <div>Kòmand<b>{{ a.funnel.orders_started }}</b></div>
+      <div>Vant<b>{{ a.funnel.conversions }}</b></div>
+      <div>Revni<b>{{ a.funnel.revenue_gkach }} G</b></div>
+      <div>Konvèsyon<b>{% if a.funnel.conversion_rate_pct is none %}—{% else %}{{ a.funnel.conversion_rate_pct }}%{% endif %}</b></div>
+    </div>
+  </div>
+  {% else %}
+  <p>Ou poko gen piblisite.</p>
+  {% endfor %}
+</div>
+{% endblock %}

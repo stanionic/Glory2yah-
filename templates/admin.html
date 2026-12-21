@@ -77,9 +77,6 @@
             <a href="{{ url_for('admin.audit_logs') }}" class="admin-quick-link">
                 <i class="fas fa-clipboard-list"></i> Jounal Aktivite
             </a>
-            <a href="{{ url_for('admin.admin_qr_page') }}" class="admin-quick-link">
-                <i class="fas fa-qrcode"></i> QR Admin
-            </a>
             <a href="{{ url_for('ecole_biblique.admin_dashboard') }}" class="admin-quick-link">
                 <i class="fas fa-book-open"></i> Admin Ecole Biblique
             </a>
@@ -140,53 +137,6 @@
                         <i class="fas fa-chart-bar"></i> Wè Dènye Rezilta Facebook
                     </a>
                 </div>
-            </div>
-        </div>
-
-<div class="admin-card" style="border: none; background: linear-gradient(135deg, #ffc857 0%, #f79f1f 100%);">
-            <div class="admin-card-body text-center" style="color: #3a2680;">
-                <h3 class="mb-4" style="margin: 0 0 20px 0; font-weight: 800; color: #2a1d68;">📹 Videyo Pwomosyonèl Glory2YahPub</h3>
-                <p style="color:#5b3a00; font-weight:600; margin:0 0 16px 0;">
-                    Videyo sa a pwomouvwa app la epi li ede itilizatè yo konprann kisa Glory2YahPub fè.
-                </p>
-                <div class="d-flex gap-3 justify-content-center mb-4 flex-wrap">
-                    <a href="{{ demo_video_url }}" download class="admin-btn" style="background: #fff; color: #f97316; font-weight: 700; padding: 12px 20px;">
-                        <i class="fas fa-download"></i> Telechaje Videyo Pwomosyonèl
-                    </a>
-                    <button onclick="shareToFacebook()" class="admin-btn admin-btn-primary">
-                        <i class="fab fa-facebook"></i> Pataje sou Facebook
-                    </button>
-                    <button onclick="shareToWhatsApp()" class="admin-btn admin-btn-success">
-                        <i class="fab fa-whatsapp"></i> Pataje sou WhatsApp
-                    </button>
-                </div>
-                <div class="video-preview d-flex justify-content-center">
-                    <video controls class="rounded shadow" style="max-width: 100%; max-height: 420px; border-radius: 18px; box-shadow: 0 20px 60px rgba(0,0,0,0.25);">
-                        <source src="{{ demo_video_url }}" type="video/mp4">
-                        Your browser does not support the video tag.
-                    </video>
-                </div>
-                <hr style="border-color: rgba(90,60,0,0.25); margin: 22px 0;">
-                <h4 style="font-weight:800; color:#2a1d68; margin:0 0 12px 0;">⬆️ METE AJOU Videyo Pwomosyonèl</h4>
-                <p style="color:#6b4a00; margin:0 0 14px 0;">
-                    Chwazi yon nouvo videyo MP4/AVI/MOV/MKV/WEBM (maks 100MB) pou ranplase videyo pwomosyonèl la.
-                </p>
-                <form method="POST" action="{{ url_for('admin.update_demo_video') }}" enctype="multipart/form-data"
-                      onsubmit="return confirm('Èske w sèten w vle ranplase videyo pwomosyonèl la?')">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <div class="d-flex justify-content-center align-items-center gap-3 flex-wrap">
-                        <input type="file" name="demo_video" accept="video/mp4,video/avi,video/quicktime,video/x-matroska,video/webm"
-                               class="form-control" style="max-width:360px; display:inline-block; width:auto;" required>
-                        <button type="submit" class="admin-btn admin-btn-success" style="font-weight:800;">
-                            <i class="fas fa-upload"></i> Mete Ajou Videyo
-                        </button>
-                    </div>
-                </form>
-                {% if demo_video_name %}
-                <p class="mt-3" style="font-size:12px; color:#6b4a00;">
-                    ✅ Videyo pwomosyonèl aktyèl: <code>{{ demo_video_name }}</code>
-                </p>
-                {% endif %}
             </div>
         </div>
 
@@ -533,22 +483,6 @@
         </div>
 
         <div class="admin-card" style="margin-top: 24px;">
-            <div class="admin-card-header" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #fff;">
-                <h3 style="color: #fff;">🎫 QR Koneksyon Admin Siye</h3>
-            </div>
-            <div class="admin-card-body text-center">
-                <p style="color: var(--g2y-text-secondary); margin-bottom: 20px;">Sèvi ak QR sa a pou konekte rapidman sou paj Admin an (valab 7 jou, HMAC-SHA256 siye).</p>
-                <div class="d-inline-block p-4 rounded shadow" style="background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); border-radius: 20px; box-shadow: 0 12px 32px rgba(15,23,42,0.12);">
-                    <img src="{{ url_for('admin.admin_qr_png') }}" alt="QR Login Admin (siye)" style="width: 210px; height: 210px; image-rendering: pixelated;" loading="eager">
-                </div>
-                <div class="mt-4 d-flex align-items-center justify-content-center gap-3 flex-wrap">
-                    <a href="{{ url_for('admin.admin_qr_page') }}" class="admin-btn admin-btn-primary"><i class="fas fa-qrcode"></i> Wè paj QR an detay</a>
-                    <a href="{{ url_for('admin.admin_qr_png') }}" class="admin-btn admin-btn-outline" download="glory2yah-admin-login-qr.png"><i class="fas fa-download"></i> Telechaje PNG</a>
-                </div>
-            </div>
-        </div>
-
-        <div class="admin-card" style="margin-top: 24px;">
             <div class="admin-card-header info">
                 <h3>⚙️ Paramèt Pop-up</h3>
             </div>
@@ -645,19 +579,5 @@ function copyBatchLink(batchId) {
     });
 }
 
-function shareToFacebook() {
-    const videoUrl = `{{ demo_video_url }}`;
-    const absVideoUrl = videoUrl.startsWith('http') ? videoUrl : `${window.location.origin}${videoUrl}`;
-    const message = encodeURIComponent('📹 Dekouvri Glory2YahPub - Platfòm Piblisite #1 nan Ayiti! Vande ak achte ak Gkach (Lajan Virtual). Telechaje aplikasyon an kounye a!
-    const facebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(videoUrl)}&quote=${message}`;
-    window.open(facebookUrl, '_blank', 'width=600,height=400');
-}
-
-function shareToWhatsApp() {
-    const videoUrl = `${window.location.origin}/static/glory2yahpub_demo.mp4`;
-    const message = `📹 Dekouvri Glory2YahPub - Platfòm Piblisite #1 nan Ayiti!\n\nVande ak achte ak Gkach (Lajan Virtual).\nTelechaje aplikasyon an kounye a!\n\nVideyo Demo: ${videoUrl}`;
-    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank');
-}
 </script>
 {% endblock %}

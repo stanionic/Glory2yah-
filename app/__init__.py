@@ -203,6 +203,12 @@ def create_app(config_name=None):
 
     csrf.init_app(app)
     limiter.init_app(app)
+
+    @limiter.request_filter
+    def _exempt_assets_and_sockets():
+        """Static files, Socket.IO and health checks never count against the flood guard."""
+        p = request.path or ''
+        return p.startswith(('/static/', '/socket.io', '/health', '/favicon', '/manifest.json', '/sw.js', '/service-worker'))
     cache.init_app(app)
 
     # =====================================================================
@@ -464,7 +470,11 @@ def create_app(config_name=None):
     def load_user(user_id):
         from app.models.user import User
         try:
-            user_id_int = int(user_id)
+            from app.utils import auth_sessions
+            resolved = auth_sessions.resolve(user_id)      # revoked / unknown session -> None (logged out)
+            if resolved is None:
+                return None
+            user_id_int, _sid = resolved
             user = db.session.get(User, user_id_int)
             # CRITICAL FIX: do NOT reject inactive users here.
             # is_active=False can mean a legacy signup is pending activation.
@@ -474,6 +484,7 @@ def create_app(config_name=None):
             # Only return None for truly missing users (deleted accounts).
             if user is None:
                 return None
+            user._auth_sid = _sid
             return user
         except (ValueError, TypeError, Exception):
             return None
@@ -610,6 +621,8 @@ def create_app(config_name=None):
         from app.models.konferans import (
             KonferansRoom, KonferansRecording, KonferansSubscription, KonferansPayment,
         )
+        from app.models.gloryah_ia_usage import GloryahIAUsage  # noqa: F401
+        from app.models.auth_session import AuthSession  # noqa: F401
         from app.models.mennem_trip import MennemTrip
         from app.models.mennem_driver import MennemDriver
         # Import notification models so notifications / push_subscriptions /
@@ -640,7 +653,7 @@ def create_app(config_name=None):
             EventMedia, EventRegion, EventCoordinator, EventParticipant,
             EventOrganization, seed_events,
         )
-        # KONSTRIKSYON TANP LAN - additive EVENMAN sub-section tables
+        # KONSTRIKSYON TANP LAN — additive EVÈNMAN sub-section tables
         from app.models.konstriksyon import (  # noqa: F401
             KonstriksyonContribution, KonstriksyonStatusHistory,
             KonstriksyonProofFile, KonstriksyonAlertOutbox,
@@ -660,6 +673,7 @@ def create_app(config_name=None):
                 JereBiznisAdmin,
                 JereBiznisLandingPage,
                 JereBiznisPayment,
+                JereBiznisReminder,
                 JereBiznisSubscription,
                 JereBiznisSyncOperation,
             )
@@ -674,7 +688,22 @@ def create_app(config_name=None):
         except Exception as _wifi_models_e:
             app.logger.warning(f'UWZ models unavailable: {_wifi_models_e}')
 
-        db.create_all()
+        # Several gunicorn workers booting on an EMPTY database race on CREATE TABLE:
+        # the loser gets 'already exists'. Retry a few times with a short random pause
+        # (create_all checks existence first); any other error stays fatal.
+        import random as _random
+        import time as _time
+        for _attempt in range(4):
+            try:
+                db.create_all()
+                break
+            except Exception as _create_all_e:
+                db.session.rollback()
+                if 'already exists' not in str(_create_all_e).lower() or _attempt == 3:
+                    raise
+                app.logger.warning('create_all race with another worker, retrying once')
+                _time.sleep(0.2 + _random.random() * 0.8)
+
 
         # Seed the SOS ALO LEGLIZ event (idempotent, safe to re-run)
         try:
@@ -1061,6 +1090,9 @@ def create_app(config_name=None):
                 _kr_cols = {c['name'] for c in _insp_elkr.get_columns('konferans_rooms')}
                 _kr_adds: list[tuple[str, str]] = [
                     ('room_type',      "VARCHAR(16) DEFAULT 'classic'"),
+                    ('room_subtitle',  "VARCHAR(160) DEFAULT NULL"),
+                    ('ticker_text',    "VARCHAR(400) DEFAULT NULL"),
+                    ('frame_png',      "VARCHAR(255) DEFAULT NULL"),
                     ('class_id',       "INTEGER DEFAULT NULL"),
                     ('lesson_id',      "INTEGER DEFAULT NULL"),
                     ('scheduled_at',   "DATETIME DEFAULT NULL"),
@@ -1532,7 +1564,7 @@ def create_app(config_name=None):
         # Admin user bootstrap — SECURE & IDEMPOTENT:
         #   SECURITY FIX v2.0:
         #   - Password is ONLY set on initial creation, NOT on every boot
-        #   - Password defaults to 'StanGlory2YahPub1986' ONLY in development
+        #   - A random one-time password is generated ONLY in development (never a fixed default)
         #   - In production: ADMIN_PASSWORD environment variable is REQUIRED
         #   - Existing admin passwords are NEVER overwritten
         #   - Pseudo/WhatsApp fields MAY be synchronized (non-critical)
@@ -1581,9 +1613,9 @@ def create_app(config_name=None):
                             )
                         else:
                             # Development only: use default
-                            admin_password = 'StanGlory2YahPub1986'
+                            admin_password = _os.urandom(18).hex()
                             app.logger.warning(
-                                "Development mode: using default admin password. "
+                                "Development mode: no ADMIN_PASSWORD set, a random password was generated (admin login disabled until you set ADMIN_PASSWORD). "
                                 "Set ADMIN_PASSWORD environment variable to override."
                             )
                     
@@ -1694,9 +1726,9 @@ def create_app(config_name=None):
                         )
                     else:
                         # Development only: use default
-                        admin_password = 'StanGlory2YahPub1986'
+                        admin_password = _os.urandom(18).hex()
                         app.logger.warning(
-                            "Development mode: using default admin password. "
+                            "Development mode: no ADMIN_PASSWORD set, a random password was generated (admin login disabled until you set ADMIN_PASSWORD). "
                             "Set ADMIN_PASSWORD environment variable to override."
                         )
                 
@@ -2178,7 +2210,7 @@ def register_blueprints(app):
     except Exception as e:
         app.logger.warning(f"Could not register EVENTS blueprint: {e}")
 
-    # Register KONSTRIKSYON TANP LAN (EVENMAN sub-section: /events/konstriksyon-tanp-lan)
+    # Register KONSTRIKSYON TANP LAN (EVÈNMAN sub-section: /events/konstriksyon-tanp-lan)
     try:
         from app.routes.konstriksyon import (
             konstriksyon_bp, admin_konstriksyon_bp,
@@ -2212,7 +2244,7 @@ def register_blueprints(app):
         from konferans.routes import konferans_bp, register_socketio_handlers
         if konferans_bp.name not in app.blueprints:
             app.register_blueprint(konferans_bp)
-        register_socketio_handlers(socketio)
+        register_socketio_handlers(socketio, app=app)
     except Exception as e:
         app.logger.warning(f"Konferans blueprint/socket registration issue: {e}")
 
@@ -2380,6 +2412,13 @@ def register_error_handlers(app):
                 "base-uri 'self'; "
                 "form-action 'self' https://wa.me https://api.whatsapp.com"
             )
+        # User uploads live in OUR origin. Script-capable types (SVG, HTML, XML...) must never run there:
+        # served as a sandboxed download with no script allowed. Protects files uploaded before the fix too.
+        path = (request.path or '').lower()
+        if path.startswith(('/static/uploads/', '/uploads/')) and \
+                os.path.splitext(path)[1] in ('.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml', '.xsl', '.shtml'):
+            response.headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            response.headers['Content-Disposition'] = 'attachment'
         return response
 
     @app.errorhandler(404)

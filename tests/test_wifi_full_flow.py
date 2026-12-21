@@ -36,6 +36,10 @@ from test_wifi_purchases import PORTAL, _buyer, bal
 def app():
     a = create_app('testing')
     a.config['WTF_CSRF_ENABLED'] = False
+    with a.app_context():
+        from app.wifi.policy import set_policy
+        set_policy('gkach_sales_enabled', 1)     # legacy Gkach-purchase path is under test here
+        db.session.commit()
     yield a
     with a.app_context():
         db.session.remove()

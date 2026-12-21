@@ -4,7 +4,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:5000"
-ADMIN = {"identifier": "Admin509", "password": "StanGlory2YahPub1986"}
+ADMIN = {"identifier": "Admin509", "password": __import__('os').environ.get('ADMIN_PASSWORD', '')}
 
 CHECKS = [
     "/admin/events",            # was HTTP 500 (TypeError)

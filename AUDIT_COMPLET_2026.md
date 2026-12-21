@@ -485,7 +485,7 @@ PRODUCTION (Render):
 # Sécurité
 FLASK_ENV=production
 SECRET_KEY=<random-hex-64>              # Généré par Render
-ADMIN_PASSWORD=StanGlory2YahPub1986     # À CHANGER en production
+ADMIN_PASSWORD=[REDACTED]     # À CHANGER en production
 ADMIN_WHATSAPP=+50942882076
 ADMIN_PSEUDO=Admin509
 ADMIN_NAME=Glory2YahPub
@@ -992,7 +992,7 @@ Status: En développement
 
 #### 3. **Admin Credentials Harcodoées**
 - **Fichier:** `.env`
-- **Issue:** `ADMIN_PASSWORD=StanGlory2YahPub1986` (connue)
+- **Issue:** `ADMIN_PASSWORD=[REDACTED]` (connue)
 - **Risque:** Accès admin non autorisé
 - **Défense:** Peut être utilisé en développement SEULEMENT
 - **Fix Production:** Changer via interface admin ou migration DB

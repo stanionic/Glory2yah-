@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 def test_admin_password_not_hardcoded():
     """
     VULNERABILITY TEST:
-    - Admin password should NOT default to 'StanGlory2YahPub1986'
+    - Admin password should NOT default to __import__('os').environ.get('ADMIN_PASSWORD', '')
     - Admin password should NOT be reset on every boot
     - ADMIN_PASSWORD must come from environment variable in production
     """

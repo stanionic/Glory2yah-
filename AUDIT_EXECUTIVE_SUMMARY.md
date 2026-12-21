@@ -112,7 +112,7 @@ Admin:
 #### 1. **Admin Password Hardcoded + Reset Automatique**
 - **Fichier:** `app/__init__.py:1039`
 - **Problème:** 
-  - Mot de passe admin par défaut: `'StanGlory2YahPub1986'`
+  - Mot de passe admin par défaut: `'[REDACTED]'`
   - Réinitialisé automatiquement à chaque boot
   - Pas de protection même si admin change le MDP
 - **Impact:** Accès administrateur totalement compromis

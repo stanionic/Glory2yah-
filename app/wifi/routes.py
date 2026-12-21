@@ -492,6 +492,8 @@ def buy_page():
     pkg = (WifiPackage.query.filter_by(id=pkg_id, vendor_id=gw.vendor_id, is_active=True)
            .filter(WifiPackage.price_gkach > 0).first()
            if gw and pkg_id else None)
+    if not get_policy('gkach_sales_enabled'):
+        pkg = None                      # vendors are paid directly, never in Gkach
     if gw is None or pkg is None:
         return _buy_headers(make_response(render_template_string(
             _BUY_PAGE, css=_BUY_CSS, error='Fòfè sa a pa disponib.', pkg=None), 404))

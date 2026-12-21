@@ -7,6 +7,8 @@ from app import db
 from app.models.bank import LoanProduct, Loan, LoanRepayment, InvestmentProduct, Investment
 from app.models.user_gkach import UserGkach
 from app.services.gkach_service import GkachService
+from app.services import bank_service
+from app.services.bank_service import BankError
 from app.utils.validators import ValidationError
 from datetime import datetime, timedelta
 import uuid
@@ -65,33 +67,13 @@ def loan_apply(product_id):
     product = LoanProduct.query.get_or_404(product_id)
 
     if request.method == 'POST':
-        amount = int(request.form.get('amount', 0))
-        purpose = request.form.get('purpose', '')
-
-        if amount < product.min_amount or amount > product.max_amount:
-            flash(f'Kantite dwe ant {product.min_amount} ak {product.max_amount} Gkach', 'error')
+        try:
+            loan = bank_service.apply_loan(current_user, product, request.form.get('amount'),
+                                           request.form.get('purpose', ''))
+        except BankError as e:
+            flash(str(e), 'error')
             return redirect(url_for('bank.loan_apply', product_id=product_id))
 
-        # Calculate interest
-        interest_amount = int(amount * product.interest_rate / 100 * product.duration_days / 365)
-        total_due = amount + interest_amount
-        due_date = datetime.utcnow() + timedelta(days=product.duration_days)
-
-        loan = Loan(
-            loan_id=str(uuid.uuid4()),
-            product_id=product.id,
-            user_id=current_user.id,
-            amount=amount,
-            interest_amount=interest_amount,
-            total_due=total_due,
-            purpose=purpose,
-            status='pending',
-            due_date=due_date
-        )
-        db.session.add(loan)
-        db.session.commit()
-
-        # ── ADMIN APPROVAL TRAFFIC ───────────────────────────────────────────
         # A loan stays 'pending' until an admin approves (and credits) it.
         try:
             from app.services.admin_approval_alerts import alert_loan_request
@@ -108,56 +90,15 @@ def loan_apply(product_id):
 @bank_bp.route('/loans/repay/<loan_id>', methods=['POST'])
 @login_required
 def loan_repay(loan_id):
-    """Repay a loan"""
-    loan = Loan.query.filter_by(loan_id=loan_id, user_id=current_user.id).first_or_404()
-
-    if loan.status != 'active':
-        flash('Prè sa a pa aktif', 'error')
-        return redirect(url_for('bank.dashboard'))
-
-    amount = int(request.form.get('amount', 0))
-    if amount <= 0:
-        flash('Kantite dwe pozitif', 'error')
-        return redirect(url_for('bank.dashboard'))
-
-    # Check total paid so far
-    total_paid = sum(r.amount for r in loan.repayments)
-    remaining = loan.total_due - total_paid
-
-    if amount > remaining:
-        amount = remaining
-
+    """Repay a loan (atomic: debit + repayment record + status in one commit)"""
     try:
-        # Deduct from user's Gkach balance
-        GkachService.deduct_balance(
-            current_user.whatsapp,
-            amount,
-            f"Rembousman prè {loan.loan_id[:8]}",
-            'loan_repayment'
-        )
-
-        # Record repayment
-        repayment = LoanRepayment(
-            repayment_id=str(uuid.uuid4()),
-            loan_id=loan.loan_id,
-            amount=amount
-        )
-        db.session.add(repayment)
-
-        # Check if loan is fully repaid
-        new_total_paid = total_paid + amount
-        if new_total_paid >= loan.total_due:
-            loan.status = 'completed'
-            loan.repaid_at = datetime.utcnow()
-
-        db.session.commit()
-        flash(f'Peyman {amount} Gkach reyisi!', 'success')
-    except ValidationError as e:
+        paid = bank_service.repay_loan(current_user, loan_id, request.form.get('amount'))
+        flash(f'Peyman {paid} Gkach reyisi!', 'success')
+    except BankError as e:
         flash(str(e), 'error')
     except Exception as e:
-        db.session.rollback()
-        flash(f'Erè nan peyman: {str(e)}', 'error')
-
+        current_app.logger.error('loan_repay failed: %s', e)
+        flash('Erè nan peyman. Pa gen lajan ki retire.', 'error')
     return redirect(url_for('bank.dashboard'))
 
 
@@ -174,94 +115,42 @@ def investment_products():
 def my_investments():
     """List user's investments"""
     investments = Investment.query.filter_by(user_id=current_user.id).order_by(Investment.started_at.desc()).all()
-    return render_template('my_investments.html', investments=investments)
+    return render_template('my_investments.html', investments=investments, now=datetime.utcnow())
 
 
 @bank_bp.route('/investments/invest/<int:product_id>', methods=['POST'])
 @login_required
 def invest(product_id):
-    """Make an investment"""
+    """Make an investment (atomic)"""
     product = InvestmentProduct.query.get_or_404(product_id)
-    amount = int(request.form.get('amount', 0))
-    auto_renew = request.form.get('auto_renew') == 'on'
-
-    if amount < product.min_amount:
-        flash(f'Kantite minimòm se {product.min_amount} Gkach', 'error')
-        return redirect(url_for('bank.investment_products'))
-
-    if product.max_amount and amount > product.max_amount:
-        flash(f'Kantite maksimòm se {product.max_amount} Gkach', 'error')
-        return redirect(url_for('bank.investment_products'))
-
-    # Calculate expected return
-    expected_return = int(amount * product.interest_rate / 100 * product.duration_days / 365)
-    matures_at = datetime.utcnow() + timedelta(days=product.duration_days)
-
     try:
-        # Deduct from user's Gkach balance
-        GkachService.deduct_balance(
-            current_user.whatsapp,
-            amount,
-            f"Envestisman: {product.name}",
-            'investment'
-        )
-
-        # Create investment
-        investment = Investment(
-            investment_id=str(uuid.uuid4()),
-            product_id=product.id,
-            user_id=current_user.id,
-            amount=amount,
-            expected_return=expected_return,
-            auto_renew=auto_renew,
-            status='active',
-            matures_at=matures_at
-        )
-        db.session.add(investment)
-        db.session.commit()
-
-        flash(f'Envestisman {amount} Gkach reyisi! Retou atann: {expected_return} Gkach', 'success')
-    except ValidationError as e:
+        inv = bank_service.invest(current_user, product, request.form.get('amount'),
+                                  auto_renew=request.form.get('auto_renew') == 'on')
+        flash(f'Envestisman {inv.amount} Gkach reyisi! Retou atann: {inv.expected_return} Gkach', 'success')
+    except BankError as e:
         flash(str(e), 'error')
+        return redirect(url_for('bank.investment_products'))
     except Exception as e:
-        db.session.rollback()
-        flash(f'Erè nan envestisman: {str(e)}', 'error')
-
+        current_app.logger.error('invest failed: %s', e)
+        flash('Erè nan envestisman. Pa gen lajan ki retire.', 'error')
     return redirect(url_for('bank.my_investments'))
 
 
 @bank_bp.route('/investments/withdraw/<investment_id>', methods=['POST'])
 @login_required
 def withdraw_investment(investment_id):
-    """Withdraw an investment early"""
-    investment = Investment.query.filter_by(investment_id=investment_id, user_id=current_user.id).first_or_404()
-
-    if investment.status != 'active':
-        flash('Envestisman sa a pa aktif', 'error')
-        return redirect(url_for('bank.my_investments'))
-
-    # Calculate penalty
-    penalty = int(investment.amount * investment.product.early_withdrawal_penalty / 100)
-    return_amount = investment.amount - penalty
-
+    """Withdraw: full payout at maturity, early withdrawal with penalty before (single shot)"""
     try:
-        # Add back to user's Gkach balance
-        GkachService.add_balance(
-            current_user.whatsapp,
-            return_amount,
-            f"Retrè envestisman {investment.investment_id[:8]} (penalite {penalty} Gkach)",
-            'investment_withdrawal'
-        )
-
-        investment.status = 'withdrawn_early'
-        investment.withdrawn_at = datetime.utcnow()
-        db.session.commit()
-
-        flash(f'Retrè reyisi! Ou resevwa {return_amount} Gkach (penalite {penalty} Gkach)', 'success')
+        r = bank_service.withdraw_investment(current_user, investment_id)
+        if r['kind'] == 'matured':
+            flash(f"Envestisman rive nan tèm! Ou resevwa {r['paid']} Gkach (pa gen penalite).", 'success')
+        else:
+            flash(f"Retrè reyisi! Ou resevwa {r['paid']} Gkach (penalite {r['penalty']} Gkach)", 'success')
+    except BankError as e:
+        flash(str(e), 'error')
     except Exception as e:
-        db.session.rollback()
-        flash(f'Erè nan retrè: {str(e)}', 'error')
-
+        current_app.logger.error('withdraw_investment failed: %s', e)
+        flash('Erè nan retrè. Pa gen lajan ki deplase.', 'error')
     return redirect(url_for('bank.my_investments'))
 
 
@@ -292,42 +181,31 @@ def admin_bank():
 @bank_bp.route('/admin/loans/approve/<loan_id>', methods=['POST'])
 @login_required
 def admin_approve_loan(loan_id):
-    """Approve a loan"""
+    """Approve a loan: pending -> active + disbursement in ONE transaction (never twice)."""
     if not current_user.is_admin:
         flash('Aksè refize', 'error')
         return redirect(url_for('main.index'))
-
-    loan = Loan.query.filter_by(loan_id=loan_id).first_or_404()
-    loan.status = 'active'
-    loan.approved_at = datetime.utcnow()
-    db.session.commit()
-
-    # Add loan amount to user's Gkach balance
     try:
-        GkachService.add_balance(
-            loan.user.whatsapp,
-            loan.amount,
-            f"Prè apwouve: {loan.loan_id[:8]}",
-            'loan_disbursement'
-        )
+        loan = bank_service.approve_loan(loan_id)
+        flash(f'Prè {loan.loan_id[:8]} apwouve!', 'success')
+    except BankError as e:
+        flash(str(e), 'error')
     except Exception as e:
-        current_app.logger.error(f"Error disbursing loan: {e}")
-
-    flash(f'Prè {loan.loan_id[:8]} apwouve!', 'success')
+        current_app.logger.error('approve_loan failed: %s', e)
+        flash('Erè pandan apwobasyon. Pa gen lajan ki voye.', 'error')
     return redirect(url_for('bank.admin_bank'))
 
 
 @bank_bp.route('/admin/loans/reject/<loan_id>', methods=['POST'])
 @login_required
 def admin_reject_loan(loan_id):
-    """Reject a loan"""
+    """Reject a pending loan (a disbursed loan can no longer be rejected)."""
     if not current_user.is_admin:
         flash('Aksè refize', 'error')
         return redirect(url_for('main.index'))
-
-    loan = Loan.query.filter_by(loan_id=loan_id).first_or_404()
-    loan.status = 'rejected'
-    db.session.commit()
-
-    flash(f'Prè {loan.loan_id[:8]} rejte', 'success')
+    try:
+        loan = bank_service.reject_loan(loan_id)
+        flash(f'Prè {loan.loan_id[:8]} rejte', 'success')
+    except BankError as e:
+        flash(str(e), 'error')
     return redirect(url_for('bank.admin_bank'))

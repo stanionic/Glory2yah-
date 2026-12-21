@@ -29,7 +29,7 @@ log(f'  token preview    : {(token or "")[:16]}... (len={len(token or "")})')
 
 r2 = s.post(BASE + '/admin/login',
             data={'pseudo': '+50942882076',
-                  'password': 'StanGlory2YahPub1986',
+                  'password': __import__('os').environ.get('ADMIN_PASSWORD', ''),
                   'csrf_token': token or ''},
             headers={'Referer': BASE + '/admin/login'},
             timeout=25, allow_redirects=False)

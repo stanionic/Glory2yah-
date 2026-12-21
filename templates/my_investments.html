@@ -75,7 +75,12 @@
       {% if inv.withdrawn_at %}
       <div class="bk-kvline"><span>📅 Retranche nan</span><b>{{ inv.withdrawn_at.strftime('%Y-%m-%d %H:%M') if inv.withdrawn_at else '—' }}</b></div>
       {% endif %}
-      {% if inv.status == 'active' %}
+      {% if inv.status == 'active' and inv.matures_at and inv.matures_at <= now %}
+      <form method="POST" action="{{ url_for('bank.withdraw_investment', investment_id=inv.investment_id) }}" onsubmit="return confirm('Reklame {{ inv.amount + inv.expected_return }} Gkach (kapital + retou) ? Pa gen penalite.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="bk-btn bk-btn-green" type="submit" style="width:100%;justify-content:center">💰 Reklame {{ inv.amount + inv.expected_return }} Gk (rive nan tèm)</button>
+      </form>
+      {% elif inv.status == 'active' %}
       <form method="POST" action="{{ url_for('bank.withdraw_investment', investment_id=inv.investment_id) }}" onsubmit="return confirm('Retranche bonè ? Penalite: {{ inv.product.early_withdrawal_penalty if inv.product else 10 }}%. Ok ?')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="bk-btn bk-btn-ghost" type="submit" style="width:100%;justify-content:center">⏳ Retranche (bonè)</button>

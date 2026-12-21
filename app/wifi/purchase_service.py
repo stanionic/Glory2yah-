@@ -125,6 +125,10 @@ def purchase_package(buyer, gateway_uid, package_id, device_tag, idempotency_key
             raise PurchaseError('This purchase ticket has expired; start a new purchase', 409)
         return existing, True
 
+    if not get_policy('gkach_sales_enabled'):
+        # Settlement/refund of purchases ALREADY held keep working (see apply_ticket_redeemed,
+        # refund_expired_purchases): only NEW Gkach purchases are refused.
+        raise PurchaseError('Gkach sales are disabled: pay the vendor directly and use a voucher code', 403)
     if not ss.access_state(vendor)['can_sell']:
         raise PurchaseError('This network is not selling right now', 503)
     pkg = WifiPackage.query.filter_by(id=package_id, vendor_id=vendor.id).first() \

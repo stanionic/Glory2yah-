@@ -14,6 +14,7 @@ two modules behave identically for the user:
   - a lapsed subscription never deletes rooms or recordings.
 """
 from datetime import datetime, timedelta
+import hashlib
 import uuid
 
 from app import db
@@ -102,11 +103,22 @@ def pay_months(user, months, idempotency_key, room_id=None):
     idem = str(idempotency_key or '').strip()
     if not idem:
         return 400, {'success': False, 'error': 'idempotency_key obligatwa.'}
+    if len(idem) > 256:
+        return 400, {'success': False, 'error': 'idempotency_key twò long (maks 256 karaktè).'}
+    if len(idem) > 64:
+        # The room page mints 'konf-<36-char room id>-<ms>-<random>' (~70 chars): too long for the 128-char
+        # column once scoped, so reduce it with a STABLE hash (same intent -> same key -> still idempotent).
+        idem = 'k-' + hashlib.sha256(idem.encode()).hexdigest()[:48]
+    # Keys are scoped PER USER ("<user_id>:<key>"): one user can never replay, block or
+    # read another user's payment. Legacy raw keys of the same user are still honoured.
+    scoped_key = f'{int(user.id)}:{idem}'
 
     # Replay protection: a retried/double-clicked payment returns the original
     # result instead of charging a second time.
     try:
-        previous = KonferansPayment.query.filter_by(idempotency_key=idem).first()
+        previous = KonferansPayment.query.filter(
+            KonferansPayment.user_id == int(user.id),
+            KonferansPayment.idempotency_key.in_([scoped_key, idem])).first()
     except Exception:
         db.session.rollback()
         previous = None
@@ -136,6 +148,13 @@ def pay_months(user, months, idempotency_key, room_id=None):
         )
         db.session.add(sub)
         db.session.flush()
+    # Serialise concurrent payments of one owner (row lock where the DB supports it):
+    # otherwise two requests with different keys both extend from the same base and one
+    # paid month is lost.
+    db.session.query(KonferansSubscription).filter_by(user_id=int(user.id)).update(
+        {KonferansSubscription.id: KonferansSubscription.id}, synchronize_session=False)   # write first (SQLite)
+    sub = (db.session.query(KonferansSubscription)
+           .filter_by(user_id=int(user.id)).populate_existing().with_for_update().one())
 
     price = int(sub.monthly_price_gkach or MONTHLY_PRICE_GKACH)
     amount = price * months
@@ -173,7 +192,7 @@ def pay_months(user, months, idempotency_key, room_id=None):
     payment = KonferansPayment(
         user_id=int(user.id),
         transaction_id=f'konf-{uuid.uuid4().hex}',
-        idempotency_key=idem,
+        idempotency_key=scoped_key,
         months=months,
         monthly_price_gkach=price,
         amount_gkach=amount,
@@ -193,7 +212,9 @@ def pay_months(user, months, idempotency_key, room_id=None):
         # paid, so roll back this duplicate and report the winner's result.
         db.session.rollback()
         if 'konferans_payments' in str(e) or 'idempotency_key' in str(e) or 'UNIQUE' in str(e).upper():
-            dup = KonferansPayment.query.filter_by(idempotency_key=idem).first()
+            dup = KonferansPayment.query.filter(
+                KonferansPayment.user_id == int(user.id),
+                KonferansPayment.idempotency_key.in_([scoped_key, idem])).first()
             if dup is not None:
                 return 200, {
                     'success': True, 'already_processed': True,

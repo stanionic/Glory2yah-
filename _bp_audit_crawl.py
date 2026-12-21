@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 BASE = "http://127.0.0.1:5000"
 OUT = "_bp_audit_screens"
 os.makedirs(OUT, exist_ok=True)
-ADMIN = {"identifier": "Admin509", "password": "StanGlory2YahPub1986"}
+ADMIN = {"identifier": "Admin509", "password": __import__('os').environ.get('ADMIN_PASSWORD', '')}
 
 IDS = {
     "ad_id": "DEMO-SELL-002", "batch_id": "3", "event_slug": "sos-alo-legliz",

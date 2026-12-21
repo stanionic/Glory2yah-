@@ -15,6 +15,7 @@ from app.models.otp import OtpCode
 from app.models.user_gkach import UserGkach
 from app.models.gkach_transaction import GkachTransaction
 from app.models.admin_settings import AdminSettings # Import AdminSettings
+from app.utils import auth_sessions
 from app.utils.security import admin_required
 from app.services.notification_service import alert_admin, admin_event
 import io as _io
@@ -23,148 +24,9 @@ import io as _io
 admin_bp = Blueprint('admin', __name__)
 
 
-# ============================================================================
-# ADMIN QR CODE SIGNED URL (HMAC-SHA256 + SECRET_KEY, 7-day expiry)
-# Stores credentials securely (server-signed, cannot be tampered) inside QR.
-# Scanning QR → opens /admin/login?qra=<token> → fields auto-filled + green
-# CTA "Se connecter maintenant (QR)".
-# ============================================================================
-
-_QRA_VALID_SECONDS = 7 * 24 * 3600  # 7 days (re-print each week for PROD)
-
-def _qra_get_creds_from_config():
-    """Return the configured admin identifier; QR links never carry passwords."""
-    cfg = current_app.config
-    _id = (cfg.get('ADMIN_PSEUDO')
-           or cfg.get('ADMIN_WHATSAPP')
-        or '')
-    return str(_id), ''
-
-
-def _qra_get_admin_creds_full():
-    """Return non-secret admin identity fields for the QR page."""
-    cfg = current_app.config
-    _id, _pw = _qra_get_creds_from_config()
-    return {
-        'name': str(cfg.get('ADMIN_NAME') or 'Glory2YahPub'),
-        'whatsapp': str(cfg.get('ADMIN_WHATSAPP') or ''),
-        'pseudo': _id,
-    }
-
-
-def _qra_signing_key():
-    """Derive a stable signing key from SECRET_KEY (salted)."""
-    sk = current_app.config.get('SECRET_KEY')
-    if not sk:
-        raise RuntimeError('SECRET_KEY is required for admin QR signing')
-    salt = 'g2yah-qrauth-v1|'
-    return (salt + str(sk)).encode('utf-8')
-
-
-def _qra_make_signed_url(_external=True):
-    """Build a QR URL that signs only the admin identifier and expiry."""
-    import hmac as _hm, hashlib as _hl, base64 as _b64, json as _js, time as _tm
-    admin_id, _ = _qra_get_creds_from_config()
-    if not admin_id:
-        raise RuntimeError('Configure ADMIN_PSEUDO or ADMIN_WHATSAPP before generating an admin QR')
-    exp = int(_tm.time()) + _QRA_VALID_SECONDS
-    payload = {
-        'v': 2,
-        'id': admin_id,
-        'e': exp,
-    }
-    msg_b = _js.dumps(payload, separators=(',', ':')).encode('utf-8')
-    sig = _hm.new(_qra_signing_key(), msg_b, _hl.sha256).digest()
-    # Bundle: b64(msg_b) . b64(sig)  (URL-safe base64, no padding)
-    def _b64u(b):
-        return _b64.urlsafe_b64encode(b).rstrip(b'=').decode('ascii')
-    token = _b64u(msg_b) + '.' + _b64u(sig)
-    return url_for('admin.admin_login', qra=token, _external=_external)
-
-
-def _qra_verify_signed(token):
-    """Verify ?qra= token. Returns {id, exp}; passwords are never embedded."""
-    import hmac as _hm, hashlib as _hl, base64 as _b64, json as _js, time as _tm
-    if not token or '.' not in token:
-        return None
-    try:
-        msg_part, sig_part = str(token).split('.', 1)
-        def _b64ud(s):
-            pad = '=' * (-len(s) % 4)
-            return _b64.urlsafe_b64decode(s + pad)
-        msg_b = _b64ud(msg_part)
-        sig = _b64ud(sig_part)
-        # constant-time compare
-        expected = _hm.new(_qra_signing_key(), msg_b, _hl.sha256).digest()
-        if not _hm.compare_digest(expected, sig):
-            return None
-        data = _js.loads(msg_b.decode('utf-8'))
-        if int(data.get('v', 0)) != 2:
-            return None
-        if int(data.get('e', 0)) < int(_tm.time()):
-            return None
-        if not data.get('id'):
-            return None
-        return {'id': str(data['id']), 'exp': int(data['e'])}
-    except Exception:
-        return None
-
-
-def _make_admin_qr_png_bytes(scale=6, dark=(58, 38, 128)):
-    """Return PNG bytes for a QR link that only pre-fills the admin identifier."""
-    admin_signed_url = _qra_make_signed_url(_external=True)
-    try:
-        import segno  # type: ignore
-        qr = segno.make(admin_signed_url, error='M')
-        buf = _io.BytesIO()
-        qr.save(buf, kind='png', scale=scale, dark=dark, light=(255, 255, 255), border=2)
-        return buf.getvalue()
-    except Exception:
-        return b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xff\xff?\x03\x00\x06\x05\x02\xfe\xc7\xe5\x8d\xa4\x00\x00\x00\x00IEND\xaeB`\x82'
-
-
-@admin_bp.route('/qr.png')
-@login_required
-@admin_required
-def admin_qr_png():
-    """PNG endpoint: GET /admin/qr.png → admin QR SIGNED URL (cache 1 min).
-    ACCESS: Admin authenticated ONLY. Returns 302 to login for anon + 403 for non-admin users."""
-    data = _make_admin_qr_png_bytes(scale=6, dark=(58, 38, 128))
-    resp = make_response(data)
-    resp.headers['Content-Type'] = 'image/png'
-    resp.headers['Content-Disposition'] = 'inline; filename="admin_login_qr_signed.png"'
-    resp.headers['Cache-Control'] = 'private, max-age=60'
-    resp.headers['Content-Length'] = str(len(data))
-    return resp
-
-
-@admin_bp.route('/qr')
-@login_required
-@admin_required
-def admin_qr_page():
-    """Pretty card with signed QR.
-    ACCESS: Admin authenticated ONLY. No credentials leaked publicly.
-    Shows QR image + download copy controls; never shows id/pw strings in HTML."""
-    admin_signed_url = _qra_make_signed_url(_external=True)
-    admin_creds = _qra_get_admin_creds_full()
-    return render_template(
-        'admin_qr.html',
-        admin_login_url=admin_signed_url,
-        qr_signed=True,
-        qr_valid_days=(_QRA_VALID_SECONDS // (24 * 3600)),
-        admin_creds=admin_creds,
-    )
-
-
 @admin_bp.route('/login', methods=['GET', 'POST'])
 def admin_login():
-    """Dedicated admin login page.
-
-    Supports QR-signed deep link via ?qra=<HMAC-signed-token>:
-      - HMAC verified + not expired → identifier & password pre-filled,
-        badge "🛡️ QR Credentials chargés" shown, green CTA button enabled.
-      - Otherwise → regular empty login form (backwards-compatible).
-    """
+    """Dedicated admin login page (password only; the QR-code login was removed)."""
     from flask_login import login_user, current_user
     if current_user.is_authenticated and current_user.is_admin:
         return redirect(url_for('admin.dashboard'))
@@ -218,7 +80,7 @@ def admin_login():
             admin_event('LOGIN ECHE', f'kont ki pa admin "{user.pseudo or ident}" te eseye antre | IP={request.remote_addr}')
             flash('Kont sa a pa yon kont administrateur.', 'error')
         elif user.check_password(password):
-            login_user(user)
+            auth_sessions.login(user)
             alert_admin(f'[LOGIN] Admin {user.pseudo} konekte nan panno admin lan.')
             flash('Byenveni Administratè!', 'success')
             return redirect(url_for('admin.dashboard'))
@@ -226,27 +88,7 @@ def admin_login():
             admin_event('LOGIN ECHE', f'modpas envalid pou "{user.pseudo or ident}" | IP={request.remote_addr}')
             flash('Pseudo oswa modpas envalid.', 'error')
 
-    # GET: handle ?qra= signed identifier token → prefill ID only (silent on invalid)
-    auto_id = ''
-    auto_pw = ''
-    qr_valid = False
-    qr_exp = None
-    qra_token = request.args.get('qra', '') or request.form.get('qra', '')
-    if qra_token:
-        v = _qra_verify_signed(qra_token)
-        if v:
-            auto_id = v['id']
-            qr_valid = True
-            qr_exp = v['exp']
-
-    return render_template(
-        'admin_login.html',
-        auto_id=auto_id,
-        auto_pw=auto_pw,
-        qr_valid=qr_valid,
-        qr_exp=qr_exp,
-        qra_token=qra_token,
-    )
+    return render_template('admin_login.html', auto_id='', auto_pw='', qr_valid=False, qr_exp=None, qra_token='')
 
 
 @admin_bp.route('/')
@@ -287,16 +129,6 @@ def dashboard():
         except Exception:
             service_items = []
     
-    # Resolve the promotional (demo) video URL.
-    # If an admin has uploaded a custom promo video it lives in static/uploads/
-    # (filenames stored in AdminSettings 'demo_video'); otherwise fall back to
-    # the default static/glory2yahpub_demo.mp4.
-    demo_video_name = AdminSettings.get_setting('demo_video', None)
-    if demo_video_name:
-        demo_video_url = url_for('static', filename='uploads/' + str(demo_video_name))
-    else:
-        demo_video_url = url_for('static', filename='glory2yahpub_demo.mp4')
-    
     return render_template(
         'admin.html',
         stats=stats,
@@ -304,81 +136,10 @@ def dashboard():
         batches=batches,
         users_gkach=users_gkach,
         admin_settings=admin_settings,
-        demo_video_url=demo_video_url,
-        demo_video_name=demo_video_name,
         pending_approvals=pending_approvals,
         service_items=service_items,
         current_user=current_user
     )
-
-
-@admin_bp.route('/demo-video/update', methods=['POST'])
-@login_required
-@admin_required
-def update_demo_video():
-    """Update the app's PROMOTIONAL video (the video that explains what the
-    app does / promotes Glory2YahPub). Uploaded file is saved to static/uploads/
-    and its filename stored in AdminSettings ('demo_video') so the admin card,
-    download/share buttons and the /demo page all use the new video."""
-    import os
-    import uuid
-
-    try:
-        if 'demo_video' not in request.files:
-            flash('Tanpri chwazi yon videyo pou telechaje.', 'error')
-            return redirect(url_for('admin.dashboard'))
-
-        file = request.files['demo_video']
-        if not file or not file.filename:
-            flash('Tanpri chwazi yon videyo pou telechaje.', 'error')
-            return redirect(url_for('admin.dashboard'))
-
-        ext = (
-            file.filename.rsplit('.', 1)[-1].lower()
-            if '.' in file.filename else 'mp4'
-        )
-        allowed = current_app.config.get('ALLOWED_VIDEO_EXTENSIONS', {'mp4','avi','mov','mkv','webm'})
-        if ext not in allowed:
-            flash(
-                f'Tip videyo a pa aksepte. Aksepte sèlman: {", ".join(sorted(allowed)).upper()}.',
-                'error'
-            )
-            return redirect(url_for('admin.dashboard'))
-
-        # Size guard (100MB max, matching MAX_CONTENT_LENGTH)
-        file.seek(0, 2)
-        video_bytes = file.tell()
-        file.seek(0)
-        max_bytes = int(current_app.config.get('MAX_CONTENT_LENGTH', 100*1024*1024))
-        if video_bytes > max_bytes:
-            flash(f'Videyo a twò gwo (≈{round(video_bytes/1024/1024,1)} MB). Maksimòm otorize: {max_bytes//1024//1024} MB.', 'error')
-            return redirect(url_for('admin.dashboard'))
-
-        # Save to static/uploads/ (persistent disk on Render)
-        upload_folder = os.path.join(
-            current_app.root_path, '..', current_app.config['UPLOAD_FOLDER']
-        )
-        upload_folder = os.path.abspath(upload_folder)
-        os.makedirs(upload_folder, exist_ok=True)
-
-        filename = f'promo_{uuid.uuid4().hex}.{ext}'
-        dest_path = os.path.join(upload_folder, filename)
-        file.save(dest_path)
-
-        # Store reference in AdminSettings
-        AdminSettings.set_setting('demo_video', filename)
-        admin_event('VIDEO PROMO AJOU', f'nofisyèl: {filename}', actor=current_user.pseudo)
-
-        flash(
-            '✅ Videyo Pwomosyonèl mete ajou avèk siksè! '
-            'Kounye a li itilize pou pwomouvwa app la (paj /demo, pataj, telechajman).',
-            'success'
-        )
-    except Exception as e:
-        current_app.logger.error(f"Admin update_demo_video failed: {e}")
-        flash('Erè pandan mete ajou videyo pwomosyonèl la.', 'error')
-
-    return redirect(url_for('admin.dashboard'))
 
 
 @admin_bp.route('/users')
@@ -596,6 +357,8 @@ def toggle_user_status(user_id):
 
     user.is_active = not user.is_active
     db.session.commit()
+    if not user.is_active:
+        auth_sessions.revoke_all(user.id)      # blocking must really end the sessions already open
 
     action = 'bloke' if not user.is_active else 'debloke'
     alert_admin(f'[ITILIZATE {action.upper()}] Kont "{user.pseudo or user.whatsapp}" {action} pa admin.')
@@ -631,6 +394,7 @@ def block_user_by_pseudo():
 
     user.is_active = False
     db.session.commit()
+    auth_sessions.revoke_all(user.id)
     alert_admin(f'[BLOKE] Kont "{user.pseudo}" bloke pa admin (by-pseudo).')
     flash(f'Kont "{user.pseudo}" bloke avèk siksè! Li pa ka konekte ankò.', 'success')
     return redirect(url_for('admin.manage_users'))
@@ -1695,3 +1459,35 @@ def send_test_alert():
         current_app.logger.error(f"Admin send_test_alert failed: {e}")
         flash('Erè pandan voye alèt tès la.', 'error')
     return redirect(url_for('admin.approval_alerts'))
+
+
+@admin_bp.route('/finance/summary')
+@admin_required
+def finance_summary_json():
+    """Read-only: revenue vs Gkach liability vs cash out (never mixed)."""
+    from flask import jsonify
+    from app.services.finance_service import finance_summary
+    return jsonify(finance_summary())
+
+
+@admin_bp.route('/fraud/suspicious-referrers')
+@admin_required
+def fraud_suspicious_referrers_json():
+    """Read-only anomaly report on batch clicks (flags only, nothing is blocked)."""
+    from flask import jsonify, request
+    from app.services.fraud_service import suspicious_referrers
+    days = max(1, min(int(request.args.get('days', 7) or 7), 90))
+    return jsonify({'days': days, 'referrers': suspicious_referrers(days=days)})
+
+
+@admin_bp.route('/finance')
+@admin_required
+def finance_dashboard():
+    """Admin finance dashboard: revenue vs Gkach liability vs cash out, with charts."""
+    from flask import render_template, request
+    from app.services.finance_service import finance_summary, daily_series
+    from app.services.fraud_service import suspicious_referrers
+    days = max(7, min(int(request.args.get('days', 30) or 30), 180))
+    return render_template('admin_finance_dashboard.html', s=finance_summary(),
+                           series=daily_series(days), suspects=suspicious_referrers(days=7),
+                           days=days)

@@ -23,7 +23,7 @@
         <div class="el-card-head"><h2 class="el-card-title">Enstriksyon</h2></div>
         <div class="el-prose">
             {% if assignment.instructions %}
-            {{ assignment.instructions | replace('\n','<br>') | safe }}
+            {{ assignment.instructions | replace('\n','<br>'|safe) }}
             {% else %}
             <p style="color:var(--el-text-muted)">Pwofesè a pa rannplì enstriksyon.</p>
             {% endif %}

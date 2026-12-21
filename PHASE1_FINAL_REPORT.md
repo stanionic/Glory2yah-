@@ -27,7 +27,7 @@
 **VULNÉRABILITÉ:**
 ```python
 # AVANT (DANGEREUX):
-admin_password = _os.environ.get('ADMIN_PASSWORD', 'StanGlory2YahPub1986')
+admin_password = _os.environ.get('ADMIN_PASSWORD', '[REDACTED]')
 # ... puis TOUJOURS:
 admin_user.set_password(admin_password)  # Reset à chaque boot
 ```
@@ -42,7 +42,7 @@ if not admin_password:
     if config_name == 'production':
         app.logger.error("ADMIN_PASSWORD required in production")
     else:
-        admin_password = 'StanGlory2YahPub1986'  # Dev only
+        admin_password = '[REDACTED]'  # Dev only
 
 # Lors de synchronisation (boot):
 # Le password n'est JAMAIS réinitialisé

@@ -222,6 +222,9 @@ def _save_driver_photo(file_storage):
         raise ValidationError(
             'Fòma foto a pa sipòte. Sèvi ak PNG, JPG, JPEG, WEBP oswa GIF sèlman.'
         )
+    # Content check (size + magic number) before anything is written: an HTML file named photo.png is refused.
+    from app.utils.validators import validate_file_upload
+    validate_file_upload(file_storage, ALLOWED_DRIVER_PHOTO_EXTS, max_size_mb=10)
     upload_dir = current_app.config.get('UPLOAD_FOLDER') or os.path.join('static', 'uploads')
     try:
         os.makedirs(upload_dir, exist_ok=True)

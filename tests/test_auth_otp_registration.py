@@ -39,7 +39,7 @@ def test_registration_creates_active_account_without_phone_verification(app):
         user_id = user.id
 
     with client.session_transaction() as session:
-        assert session['_user_id'] == str(user_id)
+        assert session['_user_id'].split('.')[0] == str(user_id)      # '<id>.<revocable session id>'
 
 
 def test_newly_registered_user_can_log_out_and_log_back_in(app):
@@ -48,7 +48,7 @@ def test_newly_registered_user_can_log_out_and_log_back_in(app):
         'name': 'New Login User',
         'pseudo': 'new_login_user',
         'whatsapp': '+50940000016',
-        'password': 'pass123',
+        'password': 'pass-12345',
     })
     assert registration.status_code == 302
     assert registration.headers['Location'].endswith('/')
@@ -56,7 +56,7 @@ def test_newly_registered_user_can_log_out_and_log_back_in(app):
     client.get('/auth/logout')
     login = client.post('/auth/login', data={
         'identifier': 'new_login_user',
-        'password': 'pass123',
+        'password': 'pass-12345',
     })
     assert login.status_code == 302
     assert login.headers['Location'].endswith('/')
@@ -120,7 +120,7 @@ def test_active_non_admin_can_log_in(app):
     })
     assert response.status_code == 302
     with client.session_transaction() as session:
-        assert session['_user_id'] == str(user_id)
+        assert session['_user_id'].split('.')[0] == str(user_id)      # '<id>.<revocable session id>'
 
 
 def test_logout_clears_remember_cookie_without_deleting_account(app):
@@ -154,16 +154,20 @@ def test_logout_clears_remember_cookie_without_deleting_account(app):
     })
     assert relogin_response.status_code == 302
     with client.session_transaction() as session:
-        assert session['_user_id'] == str(user_id)
+        assert session['_user_id'].split('.')[0] == str(user_id)      # '<id>.<revocable session id>'
     with app.app_context():
         assert db.session.get(User, user_id) is not None
 
 
-def test_password_validation_matches_six_character_registration_rule():
+def test_password_validation_matches_current_policy():
+    # Policy: 8+ chars, or a non-trivial 6-digit PIN. Short/alpha 5-6 char values are rejected.
+    for weak in ('abcde', 'abcdef', 'pass123'):
+        with pytest.raises(ValidationError):
+            validate_password(weak)
+    assert validate_password('pass-12345') is True
+    assert validate_password('492817') is True
     with pytest.raises(ValidationError):
-        validate_password('abcde')
-    assert validate_password('abcdef') is True
-    assert validate_password('123456') is True
+        validate_password('123456')
 
 
 def test_registration_rejects_pseudo_with_conflicting_case(app):
@@ -203,7 +207,7 @@ def test_existing_phone_redirects_to_login_with_phone_prefilled(app):
         'name': 'New Name',
         'pseudo': 'new_pseudo',
         'whatsapp': '+50940000015',
-        'password': 'pass123',
+        'password': 'pass-12345',
     })
     assert response.status_code == 302
     assert response.headers['Location'].endswith(

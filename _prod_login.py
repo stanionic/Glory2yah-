@@ -19,9 +19,9 @@ def csrf_of(html):
 
 
 candidates = [
-    ('+50942882076', 'StanGlory2YahPub1986'),
-    ('Admin509', 'StanGlory2YahPub1986'),
-    ('+50942882076', 'StanGlory2YahPub1986'),
+    ('+50942882076', __import__('os').environ.get('ADMIN_PASSWORD', '')),
+    ('Admin509', __import__('os').environ.get('ADMIN_PASSWORD', '')),
+    ('+50942882076', __import__('os').environ.get('ADMIN_PASSWORD', '')),
 ]
 
 for pseudo, password in candidates:

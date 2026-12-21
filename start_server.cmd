@@ -9,10 +9,10 @@ echo.
 
 cd /d "%~dp0"
 
-set SECRET_KEY=glory2yah_secret_key_2024_secure_token_32chars_long
+if "%SECRET_KEY%"=="" (echo [ERROR] Define SECRET_KEY before launching. & exit /b 1)
 set ADMIN_WHATSAPP=+50942882076
 set ADMIN_PSEUDO=+50942882076
-set ADMIN_PASSWORD=StanGlory2YahPub1986
+if "%ADMIN_PASSWORD%"=="" (echo [ERROR] Define ADMIN_PASSWORD before launching. & exit /b 1)
 set FLASK_ENV=development
 
 echo [INFO] Working directory: %cd%

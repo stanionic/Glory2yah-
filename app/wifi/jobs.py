@@ -115,6 +115,29 @@ def run_all(now=None):
     except Exception as exc:                      # pragma: no cover - defensive
         db.session.rollback()
         report['trial_warnings_error'] = f'{type(exc).__name__}: {exc}'
+    try:
+        report['renewal_reminders'] = ss.send_renewal_reminders(now)
+    except Exception as exc:                      # pragma: no cover - defensive
+        db.session.rollback()
+        report['renewal_reminders_error'] = f'{type(exc).__name__}: {exc}'
+    try:
+        from app.services.bank_service import settle_matured_investments
+        report['bank_settled'] = settle_matured_investments(now)
+    except Exception as exc:                      # pragma: no cover - defensive
+        db.session.rollback()
+        report['bank_settled_error'] = f'{type(exc).__name__}: {exc}'
+    try:
+        from konferans.reminders import send_expiry_reminders as _konf_reminders
+        report['konferans_expiry_reminders'] = _konf_reminders(now)
+    except Exception as exc:                      # pragma: no cover - defensive
+        db.session.rollback()
+        report['konferans_expiry_reminders_error'] = f'{type(exc).__name__}: {exc}'
+    try:
+        from app.services.jb_reminders import send_expiry_reminders
+        report['jb_expiry_reminders'] = send_expiry_reminders(now)
+    except Exception as exc:                      # pragma: no cover - defensive
+        db.session.rollback()
+        report['jb_expiry_reminders_error'] = f'{type(exc).__name__}: {exc}'
     for name, fn in (('purged_nonces', purge_nonces),
                      ('purged_offline_events', purge_offline_events),
                      ('purged_sync_logs', purge_sync_logs),

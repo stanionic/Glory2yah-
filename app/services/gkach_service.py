@@ -320,6 +320,21 @@ class GkachService:
         return account.gkach_balance
 
     @staticmethod
+    def get_platform_account():
+        """Gkach account that receives platform commissions.
+
+        Taken from PLATFORM_GKACH_WHATSAPP, else the configured admin number.
+        Raises ValidationError when none is configured: a commission must
+        never be debited without being credited somewhere.
+        """
+        import os
+        from flask import current_app
+        raw = os.environ.get('PLATFORM_GKACH_WHATSAPP') or current_app.config.get('ADMIN_WHATSAPP')
+        if not raw:
+            raise ValidationError("Kont plateforme Gkach pa konfigire (PLATFORM_GKACH_WHATSAPP).")
+        return validate_whatsapp(raw)
+
+    @staticmethod
     def transfer(from_whatsapp, to_whatsapp, amount, description='', commission_rate=None):
         """
         Transfer Gkach between accounts — ATOMIC (P1 FIX single transaction).
@@ -334,13 +349,24 @@ class GkachService:
             raise ValidationError("Pa ka transfere bay tèt ou")
 
         try:
-            platform_whatsapp = '+509PLATFORM'
+            platform_whatsapp = None
             commission_amount = 0
             if commission_rate is not None:
                 from decimal import Decimal
                 commission_amount = int(round(float(amount) * float(commission_rate)))
                 if commission_amount < 0:
                     commission_amount = 0
+
+            if commission_amount > 0:
+                platform_whatsapp = GkachService.get_platform_account()
+                if platform_whatsapp in (from_whatsapp, to_whatsapp):
+                    raise ValidationError("Kont plateforme pa ka patisipe nan transfè a.")
+
+            # Lock both accounts in a stable order so two opposite transfers
+            # (A->B and B->A) cannot deadlock.
+            db.session.query(UserGkach).filter(
+                UserGkach.user_whatsapp.in_(sorted({from_whatsapp, to_whatsapp}))
+            ).order_by(UserGkach.user_whatsapp).with_for_update().all()
 
             send_total = amount
             receive_amount = amount - commission_amount
@@ -363,16 +389,15 @@ class GkachService:
                 )
 
             if commission_amount > 0:
-                try:
-                    GkachService.add_balance(
-                        platform_whatsapp,
-                        commission_amount,
-                        f"Commission 2% on transfer {from_whatsapp}->{to_whatsapp}",
-                        'commission',
-                        _commit=False
-                    )
-                except Exception:
-                    pass
+                # No try/except: if the commission cannot be credited, the whole
+                # transfer rolls back (sender is never debited for nothing).
+                GkachService.add_balance(
+                    platform_whatsapp,
+                    commission_amount,
+                    f"Commission on transfer {from_whatsapp}->{to_whatsapp}",
+                    'commission',
+                    _commit=False
+                )
 
             db.session.commit()
             GkachService._invalidate_balance_cache(from_whatsapp)
@@ -813,6 +838,31 @@ class GkachService:
         return clean
 
     @staticmethod
+    def batch_reward_budget_allows(batch, reward):
+        """True if paying `reward` more Gkach on this batch stays within budget.
+
+        Budget = GKACH_REWARD_BUDGET_PCT % of the publication fees of the ads in
+        the batch. Spent so far = batch.click_rewards (updated under the batch
+        row lock). Cap disabled (0) or fees unknown (batch without ads) -> allowed,
+        which keeps the previous behaviour.
+        """
+        from flask import current_app
+        from app.models.ad import Ad
+        from app.models.batch_ad import BatchAd
+
+        pct = int(current_app.config.get('GKACH_REWARD_BUDGET_PCT', 40) or 0)
+        if pct <= 0:
+            return True
+        rows = (db.session.query(Ad.publish_fee_gkach)
+                .join(BatchAd, BatchAd.ad_id == Ad.ad_id)
+                .filter(BatchAd.batch_id == batch.batch_id).all())
+        if not rows:
+            return True
+        fees = sum(int(r[0] if r[0] is not None else 1000) for r in rows)
+        budget = fees * pct / 100.0
+        return (batch.click_rewards or 0) + reward <= budget
+
+    @staticmethod
     def track_batch_click(batch_id, referrer_whatsapp, clicker_whatsapp=None, dedup_key=None, clicker_ip=None, clicker_device=None):
         """Track a UNIQUE click on a shared batch and auto-credit the Admin reward.
 
@@ -907,6 +957,22 @@ class GkachService:
             if device_clicks >= max_per_device:
                 return _reject('device_limit')
 
+        # Optional: only OTP-verified phones count as validated clicks.
+        if int(current_app.config.get('GKACH_REQUIRE_VERIFIED_CLICKER', 0) or 0):
+            from app.models.user import User
+            clicker = User.query.filter_by(whatsapp=clicker_whatsapp).first()
+            if not clicker or not clicker.phone_verified:
+                return _reject('unverified_clicker')
+
+        # Velocity guard: an abnormal burst of unique clicks for one referrer is
+        # rejected and logged instead of being rewarded automatically.
+        max_per_hour = int(current_app.config.get('GKACH_MAX_CLICKS_PER_HOUR', 60) or 0)
+        if max_per_hour > 0:
+            from datetime import datetime as _dt, timedelta as _td
+            recent = query.filter(BatchClick.created_at >= _dt.utcnow() - _td(hours=1)).count()
+            if recent >= max_per_hour:
+                return _reject('velocity_limit')
+
         click = BatchClick(
             batch_id=batch_id,
             referrer_whatsapp=referrer_whatsapp,
@@ -953,7 +1019,13 @@ class GkachService:
             already_paid = GkachTransaction.query.filter_by(
                 transaction_id=reward_transaction_id,
             ).first()
-            if milestone > legacy_rewards and not already_paid:
+            if (milestone > legacy_rewards and not already_paid
+                    and not GkachService.batch_reward_budget_allows(batch, reward)):
+                current_app.logger.info(
+                    'BATCH REWARD withheld reason=budget_exhausted batch=%s referrer=%s milestone=%s',
+                    batch_id, referrer_whatsapp, milestone)
+                reward_transaction_id = None
+            elif milestone > legacy_rewards and not already_paid:
                 GkachService.add_balance(
                     referrer_whatsapp,
                     reward,

@@ -192,12 +192,22 @@ class _StreamBroadcaster:
         threading.Thread(target=self._drain_stderr, daemon=True).start()
         return True, None
 
+    def _redact(self, text):
+        """ffmpeg errors usually quote the full URL: never keep the stream key in memory/logs."""
+        key = (self.url or '').rstrip('/').rsplit('/', 1)[-1]
+        if self.url:
+            text = text.replace(self.url, 'rtmp://***')
+        if key and len(key) >= 4:
+            text = text.replace(key, '***')
+        return text
+
     def _drain_stderr(self):
         try:
             for line in iter(self.proc.stderr.readline, b''):
                 if not line:
                     break
-                self.last_error = line.decode('utf-8', 'replace').strip() or self.last_error
+                msg = self._redact(line.decode('utf-8', 'replace').strip())
+                self.last_error = msg or self.last_error
         except Exception:
             pass
 
@@ -228,23 +238,39 @@ class _StreamBroadcaster:
                 return False
 
     def stop(self):
-        with self._lock:
-            proc, self.proc, self.alive = self.proc, None, False
-        if not proc:
+        """Terminate ffmpeg WITHOUT waiting for the write lock.
+
+        feed() holds the lock while it writes to ffmpeg's stdin; if ffmpeg stalls (platform
+        back-pressure) that write blocks, and waiting for the lock here would hang the caller
+        (disconnect handler, billing sweep) forever. Killing the process first breaks the pipe,
+        which releases the stuck write.
+        """
+        proc = self.proc
+        self.alive = False
+        if proc is None:
             return
-        try:
-            if proc.stdin:
-                proc.stdin.close()
-        except Exception:
-            pass
         try:
             proc.terminate()
             proc.wait(timeout=5)
         except Exception:
             try:
                 proc.kill()
+                proc.wait(timeout=5)          # reap it: no zombie process left behind
             except Exception:
                 pass
+        # The write is unblocked now; clear the references under the lock (bounded wait).
+        if self._lock.acquire(timeout=3):
+            try:
+                self.proc = None
+                try:
+                    if proc.stdin:
+                        proc.stdin.close()
+                except Exception:
+                    pass
+            finally:
+                self._lock.release()
+        else:
+            self.proc = None
 
 
 def start_broadcaster(room_id, ingest_url, stream_key):

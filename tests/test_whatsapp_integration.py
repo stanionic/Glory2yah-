@@ -245,7 +245,9 @@ def test_ad_without_owner_number_shows_no_broken_link(app):
         ad_id = _ad('')
     page = _client(app).get(f'/ad/{ad_id}').data.decode()
     assert 'Telephone Samsung' in page
-    assert 'https://wa.me/?' not in page and 'wa.me/"' not in page
+    # Only a broken contact link (href) is a bug; the generic JS share helper
+    # window.open('https://wa.me/?text=' + ...) is legitimate.
+    assert 'href="https://wa.me/?' not in page and 'wa.me/"' not in page
 
 
 def test_requests_is_a_declared_dependency():

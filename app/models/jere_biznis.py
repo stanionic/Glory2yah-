@@ -183,3 +183,23 @@ class JereBiznisPayment(db.Model):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+
+class JereBiznisReminder(db.Model):
+    """One row per reminder already sent, so a reminder is never sent twice for the
+    same expiry date (a renewal changes the expiry date and re-arms the reminders)."""
+
+    __tablename__ = "jb_reminders"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "expiry_date", "threshold_days", name="uq_jb_reminder"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.String(128), nullable=False, index=True)
+    expiry_date = db.Column(db.String(10), nullable=False)       # YYYY-MM-DD of the period end
+    threshold_days = db.Column(db.Integer, nullable=False)       # 7, 3, 1 or 0 (just expired)
+    sent_at = db.Column(
+        db.DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

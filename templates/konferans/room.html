@@ -1427,6 +1427,32 @@
         z-index: 3;
     }
 
+
+/* ===== Room window structure: title / subtitle / scrolling text / PNG frame ===== */
+.konf-room-subtitle { margin-top: 2px; font-size: .86rem; font-weight: 500; opacity: .85; line-height: 1.3; max-width: 100%; overflow-wrap: anywhere; }
+.konf-room-subtitle:empty { display: none; }
+.konf-ticker { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; padding: 7px 12px; border-radius: 12px;
+    background: linear-gradient(90deg, rgba(31,58,147,.55), rgba(201,162,39,.28)); border: 1px solid rgba(201,162,39,.45); color: #fff; overflow: hidden; }
+.konf-ticker-label { flex: 0 0 auto; font-weight: 700; font-size: .78rem; letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; background: #c9a227; color: #1b1b1b; }
+.konf-ticker-track { flex: 1 1 auto; overflow: hidden; white-space: nowrap; min-width: 0; }
+.konf-ticker-text { display: inline-block; padding-left: 100%; animation: konfTicker var(--konf-ticker-dur, 22s) linear infinite; font-size: .92rem; will-change: transform; }
+.konf-ticker:hover .konf-ticker-text { animation-play-state: paused; }
+@keyframes konfTicker { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+    .konf-ticker-text { animation: none; padding-left: 0; white-space: normal; }
+    .konf-ticker-track { white-space: normal; }
+}
+.konf-display-edit { margin: -4px 0 10px; }
+.konf-display-edit summary { cursor: pointer; font-size: .8rem; opacity: .85; list-style: none; }
+.konf-display-edit form { display: grid; gap: 6px; margin-top: 6px; }
+.konf-display-edit input[type=text] { width: 100%; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: inherit; }
+.konf-display-edit button { justify-self: start; padding: 6px 14px; border-radius: 10px; border: 0; background: #c9a227; color: #1b1b1b; font-weight: 700; }
+.konf-frame-wrap { position: relative; }
+.konf-frame-overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none; z-index: 6; }
+.konf-frame-overlay[hidden] { display: none; }
+.konf-frame-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .8rem; }
+.konf-frame-row input[type=file] { flex: 1 1 160px; font-size: .78rem; }
+.konf-frame-row button { background: rgba(255,255,255,.14); color: inherit; border: 1px solid rgba(255,255,255,.3); }
 </style>
 {% endblock %}
 
@@ -1439,6 +1465,7 @@
             <div class="konf-room-name" id="roomNameDisplay">
                 <i class="fas fa-video"></i> {{ room.room_name | e }}
             </div>
+            <div class="konf-room-subtitle" id="roomSubtitleDisplay">{{ (room.room_subtitle or '') | e }}</div>
             <span class="konf-room-code" id="roomCodeCopy" title="Klike pou kopye kòd la">
                 <i class="fas fa-key"></i> <span id="roomCodeText">{{ room.room_code }}</span>
             </span>
@@ -1463,6 +1490,26 @@
             </div>
         </div>
     </div>
+    <!-- Scrolling text (ticker) -->
+    <div class="konf-ticker" id="roomTicker" role="marquee" aria-live="off">
+        <span class="konf-ticker-label">📢 Anons</span>
+        <div class="konf-ticker-track"><span class="konf-ticker-text" id="roomTickerText" data-default="{{ ('Byenvini nan ' ~ room.room_name ~ ' — kòd sal la: ' ~ room.room_code) | e }}">{{ (room.ticker_text or ('Byenvini nan ' ~ room.room_name ~ ' — kòd sal la: ' ~ room.room_code)) | e }}</span></div>
+    </div>
+    {% if is_owner %}
+    <details class="konf-display-edit" id="roomDisplayEdit">
+        <summary>✏️ Chanje sou-tit, tèks k ap defile ak kadr PNG</summary>
+        <form id="roomDisplayForm" autocomplete="off">
+            <input type="text" id="roomSubtitleInput" maxlength="120" placeholder="Sou-tit (egzanp: Etid byblik — Jan 3:16)" value="{{ (room.room_subtitle or '') | e }}">
+            <input type="text" id="roomTickerInput" maxlength="300" placeholder="Tèks k ap defile (anons, vèsè, prèv...)" value="{{ (room.ticker_text or '') | e }}">
+            <button type="submit">Sove</button>
+        </form>
+        <div class="konf-frame-row" style="margin-top:8px">
+            <span>🖼️ Kadr PNG (transparan, maks 2 Mo):</span>
+            <input type="file" id="roomFrameFile" accept="image/png">
+            <button type="button" id="roomFrameRemove" {% if not room.frame_png %}hidden{% endif %}>Retire kadr la</button>
+        </div>
+    </details>
+    {% endif %}
 
     <!-- Invite panel (owner + participants can see code/link via owner-only extended panel) -->
     {% if is_owner %}
@@ -1576,6 +1623,7 @@
     <div class="konf-room-layout">
         <div class="konf-main-area">
             <!-- Video Grid -->
+    <div class="konf-frame-wrap" id="roomFrameWrap">
             <div class="konf-video-grid" id="videoContainer">
                 <div class="konf-video-placeholder" id="videoPlaceholder">
                     <i class="fas fa-video-slash" style="font-size:3rem;opacity:0.35"></i>
@@ -1583,6 +1631,8 @@
                     <span style="font-size:0.8rem;opacity:0.6">Aktive kamera ou oswa tann lòt patisipan yo rive.</span>
                 </div>
             </div>
+    <img class="konf-frame-overlay" id="roomFrameOverlay" alt="" draggable="false" {% if not room.frame_png %}hidden{% endif %} {% if room.frame_png %}src="{{ room.frame_png | e }}"{% endif %}>
+    </div>
 
             <!-- Media Display Area (shown when owner shares media) -->
             <div class="konf-media-display" id="mediaDisplay" style="display: none;">
@@ -2011,8 +2061,11 @@
     </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/simple-peer/9.11.1/simplepeer.min.js"></script>
+{# Self-hosted first (a CDN that is slow or blocked on a participant's network must not break the call); CDN only as fallback. #}
+<script src="{{ url_for('static', filename='vendor/socket.io-4.0.1.js') }}"></script>
+<script>window.io || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"><\/script>');</script>
+<script src="{{ url_for('static', filename='vendor/simplepeer-9.11.1.min.js') }}"></script>
+<script>window.SimplePeer || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/simple-peer/9.11.1/simplepeer.min.js"><\/script>');</script>
 <script>
     // ====== Server-provided context ======
     const roomId = {{ room.room_id | tojson }};
@@ -2040,6 +2093,11 @@
     let localStream = null;
     let selectedCameraId = '';
     const peers = {}; // sid -> {peer, userName}
+    let hasJoined = false;
+    function emitJoin() {
+        hasJoined = true;
+        socket.emit('join', { room_id: roomId, user_name: userName });
+    }
 
     // ===== Low-Bandwidth Optimized Quality Profiles =====
     // Défaut : faible débit (360p, 15fps) avec contraintes agressives et SDP b=AS patch
@@ -2484,7 +2542,7 @@
                 const initCamId = localStream?.getVideoTracks?.()?.[0]?.getSettings?.()?.deviceId || null;
                 if (initCamId) _detectFacingAndStore(localStream, initCamId);
                 await refreshCameraDevices();
-                socket.emit('join', { room_id: roomId, user_name: userName });
+                emitJoin();
                 return; // SUCCESS
             } catch (err) {
                 lastError = err;
@@ -2535,7 +2593,7 @@
         // Spectator fallback: join WITHOUT media so chat, participants and
         // shared media still work instead of leaving the user stranded.
         addChatMessage('System', 'Ou antre nan mòd koute sèlman (pa gen kamera/mikwofòn disponib).', false, true);
-        socket.emit('join', { room_id: roomId, user_name: userName });
+        emitJoin();
         return;
     }
     document.getElementById('cameraSelect').addEventListener('change', event => switchCamera(event.target.value));
@@ -2828,6 +2886,28 @@
         removeVideoStream(data.sid);
         updateParticipantsList(data.participants);
         addChatMessage('System', `${data.user_name} kite sal la.`, false, true);
+    });
+    // ===== Reconnection =====
+    // After a network drop Socket.IO reconnects by itself, but the SERVER already removed us from the room
+    // ("kite sal la"). Without a fresh join we stay a ghost: no chat, no peers, no remote video until F5.
+    let socketDropped = false;                         // true only after a real disconnection
+    socket.on('disconnect', (reason) => {
+        if (reason === 'io client disconnect') return;
+        socketDropped = true;
+        showToast('<i class="fas fa-wifi"></i> Koneksyon an koupe. N ap eseye rekonekte...', 'warn', 6000);
+    });
+    socket.on('connect', () => {
+        // The very first 'connect' can fire AFTER initMedia() already emitted 'join' (emits are buffered):
+        // joining again then would duplicate the participant. Rejoin ONLY after a real drop.
+        if (!hasJoined || !socketDropped) return;
+        socketDropped = false;
+        Object.keys(peers).forEach(sid => {            // stale peers belong to the old socket id
+            try { peers[sid].peer.destroy(); } catch (_) {}
+            delete peers[sid];
+            removeVideoStream(sid);
+        });
+        showToast('<i class="fas fa-wifi"></i> Rekonekte! N ap tounen nan sal la...', 'info', 4000);
+        socket.emit('join', { room_id: roomId, user_name: userName });
     });
     socket.on('chat_message', (data) => {
         addChatMessage(data.user_name, data.message, data.user_name === userName);
@@ -5563,12 +5643,91 @@
     }
 
     // ---- server is the boss: mirror its verdict ----
+    // ===== Room window text + PNG frame (text always via textContent, never innerHTML) =====
+    function applyRoomDisplay(d) {
+        const sub = document.getElementById('roomSubtitleDisplay');
+        if (sub) sub.textContent = d.subtitle || '';
+        const tk = document.getElementById('roomTickerText');
+        if (tk) {
+            tk.textContent = d.ticker_text || tk.dataset.default || '';
+            tk.style.setProperty('--konf-ticker-dur', Math.max(14, Math.round(tk.textContent.length * 0.22)) + 's');
+        }
+    }
+    function applyRoomFrame(url) {
+        const img = document.getElementById('roomFrameOverlay');
+        const rm = document.getElementById('roomFrameRemove');
+        if (img) {
+            if (url) { img.src = url + (url.includes('?') ? '&' : '?') + 'v=' + Date.now(); img.hidden = false; }
+            else { img.hidden = true; img.removeAttribute('src'); }
+        }
+        if (rm) rm.hidden = !url;
+    }
+    (function () {
+        const tk = document.getElementById('roomTickerText');
+        if (tk) tk.style.setProperty('--konf-ticker-dur', Math.max(14, Math.round(tk.textContent.length * 0.22)) + 's');
+        const form = document.getElementById('roomDisplayForm');
+        if (form) {
+            form.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                try {
+                    const r = await fetch(`/konferans/api/room/${roomId}/display`, {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({subtitle: document.getElementById('roomSubtitleInput').value,
+                                              ticker_text: document.getElementById('roomTickerInput').value})
+                    });
+                    const d = await r.json();
+                    if (d.success) { applyRoomDisplay(d); showToast('Tèks sal la mete ajou.', 'success', 3000); }
+                    else showToast(d.message || 'Pa ka sove tèks la.', 'error', 4000);
+                } catch (e) { showToast('Pa ka sove tèks la.', 'error', 4000); }
+            });
+        }
+        const file = document.getElementById('roomFrameFile');
+        const rm = document.getElementById('roomFrameRemove');
+        if (file) {
+            file.addEventListener('change', async () => {
+                const f = file.files && file.files[0];
+                if (!f) return;
+                if (f.type !== 'image/png' || f.size > 2 * 1024 * 1024) {
+                    showToast('Kadr la dwe yon fichye PNG (maks 2 Mo).', 'error', 4000); file.value = ''; return;
+                }
+                const fd = new FormData(); fd.append('frame', f);
+                try {
+                    const r = await fetch(`/konferans/api/room/${roomId}/frame`, {method: 'POST', body: fd});
+                    const d = await r.json();
+                    if (d.success) { applyRoomFrame(d.url); showToast('Kadr PNG la mete sou videyo a.', 'success', 3000); }
+                    else showToast(d.message || 'Pa ka mete kadr la.', 'error', 4500);
+                } catch (e) { showToast('Pa ka mete kadr la.', 'error', 4000); }
+                file.value = '';
+            });
+        }
+        if (rm) {
+            rm.addEventListener('click', async () => {
+                try {
+                    const r = await fetch(`/konferans/api/room/${roomId}/frame/remove`, {method: 'POST'});
+                    const d = await r.json();
+                    if (d.success) { applyRoomFrame(''); showToast('Kadr la retire.', 'info', 2500); }
+                } catch (e) { showToast('Pa ka retire kadr la.', 'error', 3500); }
+            });
+        }
+    })();
+    socket.on('room_display', (d) => { if (d && d.room_id === roomId) applyRoomDisplay(d); });
+    socket.on('room_frame', (d) => { if (d && d.room_id === roomId) applyRoomFrame(d.url); });
+
+    let lockWindowShown = false;
     socket.on('billing_state', (st) => {
         if (!st || !isOwner) return;
         planEntitled = !!st.entitled;
         planDaysLeft = st.days_remaining || 0;
         updateTimerUI();
         planStatusLine();
+        // A room that is ALREADY locked when the owner joins or reloads never produces a 'billing_locked'
+        // transition event (the server only emits it when the state changes), so the lock window must also
+        // come from the state itself. Shown once per lock; re-armed when the room is unlocked.
+        if (st.locked) {
+            if (!lockWindowShown) { lockWindowShown = true; enforceBillingLock(); }
+        } else {
+            lockWindowShown = false;
+        }
     });
     socket.on('billing_locked', (payload) => {
         planEntitled = false;
