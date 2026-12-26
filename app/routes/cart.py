@@ -27,18 +27,13 @@ def index():
     )
 
 
-@cart_bp.route('/add/<product_id>', methods=['GET', 'POST'])
+@cart_bp.route('/add/<product_id>', methods=['POST'])
 @login_required
 def add(product_id):
-    """Add product to cart (supports both GET and POST, JSON for AJAX)"""    
-    from app.utils.validators import validate_amount, ValidationError
-
+    """Add product to cart (POST only — GET must never mutate state)."""
     try:
-        if request.method == 'POST':
-            quantity = CartService.parse_quantity(request.form.get('quantity', 1))
-        else:
-            quantity = 1
-            
+        quantity = CartService.parse_quantity(request.form.get('quantity', 1))
+
         CartService.add_to_cart(current_user.id, product_id, quantity)
         
         # Check if it's an AJAX request

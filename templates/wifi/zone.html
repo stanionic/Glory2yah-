@@ -45,7 +45,7 @@
 
 {% if not authenticated %}
   <div class="wz-steps">
-    <div><strong>1. Enskri</strong> — Ou gen {{ trial_days }} jou gratis, apre sa {{ price }} GKach pa mwa.</div>
+    <div><strong>1. Enskri</strong> — Ou gen {{ trial_days }} jou gratis, apre sa {{ price }} GKach / {{ period_days }} jou.</div>
     <div><strong>2. Konekte routè ou</strong> — yon pòtay lokal jere rezo a, menm san entènèt.</div>
     <div><strong>3. Vann fòfè</strong> — vouchè oswa peman Gkach dirèkteman.</div>
   </div>
@@ -60,7 +60,7 @@
         <div class="wz-sub">Pwochen faktirasyon: {{ next_billing.strftime('%d/%m/%Y') }}</div>
         {% else %}<div class="wz-sub">Pa gen plan aktif</div>{% endif %}</div>
       <div class="wz-card"><h3>Balans GKach</h3><div class="wz-big">{{ balance }}</div>
-        <div class="wz-sub">Abònman: {{ price }} GKach / 30 jou</div></div>
+        <div class="wz-sub">Abònman: {{ price }} GKach / {{ period_days }} jou</div></div>
       <div class="wz-card"><h3>Routè</h3><div class="wz-big">{{ routers.total }}</div>
         <div class="wz-sub">{{ routers.online }} online · {{ routers.offline }} offline</div></div>
       <div class="wz-card"><h3>Vouchè</h3><div class="wz-big">{{ voucher_counts.UNUSED }}</div>
@@ -74,7 +74,7 @@
         <input type="hidden" name="key" value="{{ renew_key }}">
         <button class="wz-btn" type="submit">Renouvle ({{ price }} GKach)</button>
       </form>
-      <div class="wz-note">{% if not can_sell %}Nouvo vant yo sispann jiskaske ou renouvle. Kliyan ki deja peye yo kontinye.{% else %}Ou ka renouvle lè rete 7 jou oswa mwens.{% endif %}</div>
+      <div class="wz-note">{% if not can_sell %}Nouvo vant yo sispann jiskaske ou renouvle. Kliyan ki deja peye yo kontinye.{% else %}Ou ka renouvle lè rete {{ renewal_window_days }} jou oswa mwens.{% endif %}</div>
     </div>
 
     <div class="wz-card" style="margin-bottom:14px"><h3>Pòtay (routè mwen)</h3>
@@ -219,7 +219,7 @@ python -m gateway_agent serve --data-dir /opt/uwz --cloud-url {{ cloud_url }} --
           </select>
           <select class="wz-input sm" name="gateway_id" required>
             <option value="">— Pòtay —</option>
-            {% for g in gateways if g.status == 'ENROLLED' %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
+            {% for g in gateways if g.status in ('ONLINE', 'OFFLINE') %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
           </select>
           <div class="wz-cols">
             <input class="wz-input sm" name="count" type="number" min="1" max="500" value="10" required>
@@ -243,7 +243,7 @@ python -m gateway_agent serve --data-dir /opt/uwz --cloud-url {{ cloud_url }} --
     </div>
   {% else %}
     <div class="wz-card" style="margin-bottom:14px"><h3>Vin yon vandè Entènèt</h3>
-      <p>{{ trial_days }} jou gratis, apre sa {{ price }} GKach pa mwa. Pa bezwen okenn depo.</p>
+      <p>{{ trial_days }} jou gratis, apre sa {{ price }} GKach / {{ period_days }} jou. Pa bezwen okenn depo.</p>
       <form method="post" action="{{ url_for('wifi_ui.zone_register') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input class="wz-input" name="business_name" maxlength="120" placeholder="Non biznis ou" required>

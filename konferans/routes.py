@@ -204,20 +204,30 @@ _FB_STATE_MAX_AGE = 15 * 60  # seconds
 def _fb_serializer():
     """Signed-state serializer (itsdangerous ships with Flask)."""
     from itsdangerous import URLSafeTimedSerializer
-    secret = current_app.config.get('SECRET_KEY') or 'konferans-fb-oauth'
+    secret = current_app.config.get('SECRET_KEY')
+    if not secret:
+        # Never fall back to a hard-coded signing key: OAuth state would be
+        # forgeable by anyone who knows the source code.
+        raise RuntimeError('SECRET_KEY is required to sign Facebook OAuth state')
     return URLSafeTimedSerializer(secret, salt=_FB_STATE_SALT)
 
 
-def _fb_make_state(room_id):
-    return _fb_serializer().dumps({'room_id': room_id})
+def _fb_make_state(room_id, user_id=None):
+    """State binds the room AND the user who started the OAuth round-trip."""
+    if user_id is None:
+        try:
+            user_id = current_user.id if current_user.is_authenticated else None
+        except Exception:
+            user_id = None
+    return _fb_serializer().dumps({'room_id': room_id, 'user_id': user_id})
 
 
 def _fb_read_state(state):
-    """Return the room_id carried by a valid, non-expired state, else None."""
+    """Return the signed state payload (dict) when valid and fresh, else None."""
     from itsdangerous import BadSignature, SignatureExpired
     try:
         data = _fb_serializer().loads(state, max_age=_FB_STATE_MAX_AGE)
-        return data.get('room_id')
+        return data if isinstance(data, dict) else None
     except (SignatureExpired, BadSignature):
         return None
     except Exception:
@@ -319,6 +329,16 @@ def _stop_stream_session(room_id, reason='manual'):
     return payload
 
 
+def _fb_end_live_best_effort(fb_live_id, token):
+    """End a Facebook broadcast created during a start attempt that failed afterwards."""
+    if not fb_live_id or not token:
+        return
+    try:
+        facebook_live.end_live_video(fb_live_id, token)
+    except Exception as e:
+        print(f"Error ending Facebook live {fb_live_id}: {e}")
+
+
 FREE_MINUTES_DEFAULT = 45
 # DEPRECATED pricing: the room no longer bills 250 Gkach/lè. Kept only so
 # legacy rows (konferans_rooms.gkach_per_hour) and old invoices still render.
@@ -413,6 +433,21 @@ def _socket_member(room_id, sid):
 def _socket_owner(room_id, sid):
     identity = _socket_member(room_id, sid)
     return bool(identity and identity.get('is_owner'))
+
+
+def _identity_member_key(user_name, user_id=None):
+    """Stable moderation key for a socket participant.
+
+    Authenticated accounts are keyed by user id, so renaming in the lobby or
+    reconnecting cannot bypass a ban, and another guest cannot borrow an
+    admitted display name. Guests (no account) fall back to their name.
+    """
+    if user_id is not None:
+        try:
+            return f'uid:{int(user_id)}'
+        except (TypeError, ValueError):
+            pass
+    return 'name:' + str(user_name or '').strip()[:80]
 
 
 def _room_owner(room):
@@ -537,7 +572,9 @@ def _billing_gate(room):
 
     legacy_credit = int(getattr(room, 'credit_bought_minutes', 0) or 0)
     past_free = elapsed_min >= free_min
-    covered_by_legacy = legacy_credit >= (elapsed_min - free_min)
+    # Strictly MORE legacy credit than the overage already consumed: once the
+    # bought minutes are exactly used up the room locks, no free grace minute.
+    covered_by_legacy = legacy_credit > (elapsed_min - free_min)
     entitled = (not past_free) or bool(sub.get('entitled')) or covered_by_legacy
 
     return {
@@ -554,12 +591,16 @@ def _billing_gate(room):
 
 
 def _safe_billing_gate(room):
-    """_billing_gate() that never breaks page rendering."""
+    """_billing_gate() that never breaks page rendering.
+
+    Fails CLOSED: if the gate itself raises we must not hand an entitled room to
+    someone we could not verify. The owner can still subscribe/renew to unlock.
+    """
     try:
         return _billing_gate(room)
     except Exception:
         return {
-            'entitled': True, 'locked': False, 'elapsed_minutes': 0,
+            'entitled': False, 'locked': True, 'elapsed_minutes': 0,
             'free_minutes': FREE_MINUTES_DEFAULT, 'past_free_window': False,
             'subscription_status': 'UNKNOWN', 'days_remaining': 0,
             'expiration': None, 'monthly_price': KONFERANS_MONTHLY_PRICE,
@@ -823,11 +864,24 @@ def register_socketio_handlers(socketio, app=None):
     def handle_join(data):
         """Handle user joining a room — checks ban list, waiting room state, locks."""
         from flask_socketio import join_room, emit
+        data = data if isinstance(data, dict) else {}
         room_id = data.get('room_id')
         user_name = data.get('user_name')
-
+        if not isinstance(room_id, str) or not isinstance(user_name, str):
+            return
+        # Client-supplied values are relayed to every peer: trim and cap them.
+        room_id = room_id.strip()[:128]
+        user_name = ''.join(ch for ch in user_name if ch.isprintable()).strip()[:80]
         if not room_id or not user_name:
             return
+
+        join_uid = None
+        try:
+            if current_user.is_authenticated and getattr(current_user, 'id', None) is not None:
+                join_uid = int(current_user.id)
+        except Exception:
+            join_uid = None
+        join_key = _identity_member_key(user_name, join_uid)
 
         # Get room from database to check max participants
         room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
@@ -843,8 +897,9 @@ def register_socketio_handlers(socketio, app=None):
             }, room=request.sid)
             return
 
-        # --- BAN LIST CHECK ---
-        if user_name in room_banned.get(room_id, set()):
+        # --- BAN LIST CHECK (account id first, display name for guests) ---
+        banned = room_banned.get(room_id, set())
+        if join_key in banned or (f'name:{user_name}' in banned and join_uid is None):
             emit('join_error', {
                 'message': 'Ou te retire de sal la. Kontakte pwopriyetè a si ou vle antre.'
             }, room=request.sid)
@@ -894,8 +949,9 @@ def register_socketio_handlers(socketio, app=None):
             return
 
         # Users already admitted once skip re-queueing (the admission_granted
-        # handler reloads the page, which re-emits 'join').
-        already_admitted = user_name in room_admitted.get(room_id, set())
+        # handler reloads the page, which re-emits 'join'). Keyed on the
+        # account id for signed-in users so a name cannot be borrowed.
+        already_admitted = join_key in room_admitted.get(room_id, set())
 
         if not can_bypass:
             if room_locked and use_waiting and not already_admitted:
@@ -906,6 +962,8 @@ def register_socketio_handlers(socketio, app=None):
                 room_waiting[room_id].append({
                     'sid': request.sid,
                     'user_name': user_name,
+                    'identity_key': join_key,
+                    'user_id': join_uid,
                     'ts': datetime.now(),
                 })
                 emit('admission_required', {
@@ -958,7 +1016,7 @@ def register_socketio_handlers(socketio, app=None):
         room_socket_users[room_id] = room_socket_users.get(room_id, {})
         room_socket_users[room_id][request.sid] = {
             'user_name': user_name,
-            'user_id': current_user.id if current_user.is_authenticated else None,
+            'user_id': join_uid,
             'is_owner': _room_owner(room),
         }
 
@@ -1047,6 +1105,14 @@ def register_socketio_handlers(socketio, app=None):
             emit('dl_error', {
                 'message': 'Pwopriyetè sal la pa pèmèt telechajman pou sal sa a.',
                 'reason': 'not_allowed',
+            }, room=request.sid)
+            return
+
+        # Locked class mode: participants cannot download either.
+        if getattr(room, 'class_locked', False) and not _socket_owner(room_id, request.sid):
+            emit('dl_error', {
+                'message': 'Mòd Klas aktif: telechajman fèmen pou patisipan yo.',
+                'reason': 'class_locked',
             }, room=request.sid)
             return
 
@@ -1489,13 +1555,36 @@ def register_socketio_handlers(socketio, app=None):
         room_id = data.get('room_id')
         identity = _socket_member(room_id, request.sid)
         user_name = identity.get('user_name') if identity else None
+        # Whitelist every client-supplied field before relaying it to the whole
+        # room (stored/reflected XSS + javascript: URLs came straight through).
         media_url = data.get('media_url')
-        media_type = data.get('media_type', 'image')
+        media_type = str(data.get('media_type', 'image') or 'image').lower()
         display_mode = data.get('display_mode', 'main')  # 'main' or 'chat'
-        original_name = data.get('original_name', '')
+        original_name = data.get('original_name', '') or ''
 
         if not room_id or not media_url or not user_name:
             return
+        if not isinstance(media_url, str):
+            return
+        media_url = media_url.strip()
+        # Uploaded media only: same-origin path under /static/uploads/konferans/.
+        if (not media_url.startswith('/static/uploads/konferans/')
+                or '..' in media_url or '\\' in media_url or '//' in media_url):
+            return
+        if media_type not in ('image', 'video', 'audio', 'document', 'file'):
+            media_type = 'document'
+        if display_mode not in ('main', 'chat'):
+            display_mode = 'main'
+        original_name = os.path.basename(str(original_name).replace('\\', '/'))[:200]
+
+        # Locked class: no screen sharing / media forwarding by participants.
+        try:
+            _room_row = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
+            if (_room_row is not None and getattr(_room_row, 'class_locked', False)
+                    and not _socket_owner(room_id, request.sid)):
+                return
+        except Exception:
+            pass
 
         # Broadcast media to room (including sender for confirmation)
         emit('media_shared', {
@@ -1942,10 +2031,13 @@ def register_socketio_handlers(socketio, app=None):
         if not target_name:
             return
 
-        # Optional: ban in memory
+        # Optional: ban in memory (account key + display-name key so neither a
+        # rename nor the same guest name gets back in).
         if do_ban:
+            target_ident = room_socket_users.get(room_id, {}).get(target_sid) or {}
             room_banned.setdefault(room_id, set())
-            room_banned[room_id].add(target_name)
+            room_banned[room_id].add(_identity_member_key(target_name, target_ident.get('user_id')))
+            room_banned[room_id].add(_identity_member_key(target_name))
 
         # Tell target they are being removed
         emit('user_kicked', {
@@ -2095,8 +2187,11 @@ def register_socketio_handlers(socketio, app=None):
             return
         waiting.remove(entry)
         user_name = entry['user_name']
-        # Remember the admission so the post-admission page reload skips the queue
-        room_admitted.setdefault(room_id, set()).add(user_name)
+        target_uid = entry.get('user_id')
+        # Remember the admission (account id when signed in) so the
+        # post-admission page reload skips the queue.
+        room_admitted.setdefault(room_id, set()).add(
+            entry.get('identity_key') or _identity_member_key(user_name, target_uid))
 
         room_row = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
         try:
@@ -2116,7 +2211,7 @@ def register_socketio_handlers(socketio, app=None):
         room_participants[room_id][target_sid] = user_name
         room_socket_users.setdefault(room_id, {})
         room_socket_users[room_id][target_sid] = {
-            'user_name': user_name, 'user_id': None, 'is_owner': False,
+            'user_name': user_name, 'user_id': target_uid, 'is_owner': False,
         }
 
         peers = []
@@ -2185,7 +2280,9 @@ def register_socketio_handlers(socketio, app=None):
         for entry in waiting:
             target_sid = entry['sid']
             user_name = entry['user_name']
-            room_admitted.setdefault(room_id, set()).add(user_name)
+            target_uid = entry.get('user_id')
+            room_admitted.setdefault(room_id, set()).add(
+                entry.get('identity_key') or _identity_member_key(user_name, target_uid))
             try:
                 _jr(room_id, sid=target_sid)
             except Exception:
@@ -2201,7 +2298,7 @@ def register_socketio_handlers(socketio, app=None):
             room_participants[room_id][target_sid] = user_name
             room_socket_users.setdefault(room_id, {})
             room_socket_users[room_id][target_sid] = {
-                'user_name': user_name, 'user_id': None, 'is_owner': False,
+                'user_name': user_name, 'user_id': target_uid, 'is_owner': False,
             }
             peers = [{'sid': sid, 'user_name': nm} for sid, nm in room_participants[room_id].items() if sid != target_sid]
             _e('all_users', peers, room=target_sid)
@@ -2750,11 +2847,10 @@ def get_billing_state(room_id):
         if not _room_owner(room):
             return jsonify({'success': False, 'error': 'Se sèl pwopriyetè sal la ki ka wè enfòmasyon sa yo.'}), 403
 
+        gate = _safe_billing_gate(room)
         now = datetime.utcnow()
-        if not room.started_at:
-            room.started_at = now
-            db.session.commit()
-        elapsed_sec = max(0, int((now - room.started_at).total_seconds()))
+        started = room.started_at
+        elapsed_sec = max(0, int((now - started).total_seconds())) if started else 0
         elapsed_min = elapsed_sec // 60
 
         state = active_rooms.get(room_id, {}).get('billing', {}) if room_id in active_rooms else {}
@@ -2766,33 +2862,37 @@ def get_billing_state(room_id):
         except Exception:
             owner_balance = 0
 
-        # Subscription drives the answer now (500 Gkach/mwa), not hourly credit.
-        try:
-            sub_state = konf_sub.state_for_user(current_user)
-        except Exception:
-            sub_state = {'status': 'EXPIRED', 'entitled': False, 'days_remaining': 0,
-                         'expiration': None, 'monthly_price': KONFERANS_MONTHLY_PRICE}
+        # Subscription + free window + legacy credit are folded into the SAME
+        # server gate used for locking; `entitled` and `locked` are now complements
+        # and consistent even if the room was never joined by the owner from this worker.
+        sub_state = {
+            'status': gate.get('subscription_status'),
+            'entitled': bool(gate.get('entitled')),
+            'days_remaining': gate.get('days_remaining', 0),
+            'expiration': gate.get('expiration'),
+            'monthly_price': gate.get('monthly_price', KONFERANS_MONTHLY_PRICE),
+        }
 
         return jsonify({
             'success': True,
             'elapsed_seconds': elapsed_sec,
             'elapsed_minutes': elapsed_min,
-            'free_minutes': FREE_MINUTES_DEFAULT,
+            'free_minutes': gate.get('free_minutes', FREE_MINUTES_DEFAULT),
             # --- monthly-plan fields (current billing model) ---
             'monthly_price': KONFERANS_MONTHLY_PRICE,
             'entitled': sub_state['entitled'],
             'subscription_status': sub_state['status'],
             'subscription_expiration': sub_state['expiration'],
             'days_remaining': sub_state['days_remaining'],
-            'past_free_window': elapsed_min >= FREE_MINUTES_DEFAULT,
-            'locked': bool(active_rooms.get(room_id, {}).get('billing_locked')),
+            'past_free_window': bool(gate.get('past_free_window')),
+            'locked': bool(gate.get('locked')),
             # --- legacy pay-as-you-go fields (no longer charged) ---
             'gkach_per_hour': GKACH_PER_HOUR_DEFAULT,
             'reminder_every_min': REMINDER_INTERVAL_MIN,
             'owner_balance': owner_balance,
             'gkach_charged_total': state.get('gkach_charged_total', 0),
             'credit_bought_minutes': state.get('credit_bought_minutes', 0),
-            'started_at': room.started_at.isoformat() if room.started_at else None,
+            'started_at': started.isoformat() if started else None,
         })
 
     except Exception as e:
@@ -2837,18 +2937,22 @@ def pay_subscription():
     try:
         data = request.get_json(silent=True) or request.form or {}
         months = data.get('months', 1)
-        idem = (data.get('idempotency_key') or '').strip()
+        idem = str(data.get('idempotency_key') or '').strip()
         if not idem:
             # Legacy client that sends no key: derive one that stays stable for
             # a short window, so a double-submit is deduped instead of charging
             # twice (a random fallback made replay protection useless).
             window = int(datetime.utcnow().timestamp() // 120)
+            room_ref = str(data.get('room_id') or '')[:64]
             idem = (f'auto-{getattr(current_user, "id", 0)}-'
-                    f'{data.get("room_id") or ""}-{months}-{window}')
+                    f'{room_ref}-{months}-{window}')
             if len(idem) > 64:      # derived key: keep it stable but short
                 idem = 'auto-' + hashlib.sha256(idem.encode()).hexdigest()[:48]
+        room_id_ref = data.get('room_id')
+        if room_id_ref is not None:
+            room_id_ref = str(room_id_ref)[:128]
         code, payload = konf_sub.pay_months(current_user, months, idem,
-                                            room_id=data.get('room_id'))
+                                            room_id=room_id_ref)
         return jsonify(payload), code
     except Exception as e:
         db.session.rollback()
@@ -2976,10 +3080,24 @@ def facebook_connect(room_id):
 def facebook_callback():
     """OAuth redirect target: exchange the code, store the Page token encrypted."""
     state = request.args.get('state') or ''
-    room_id = _fb_read_state(state)
+    state_data = _fb_read_state(state) or {}
+    # The OAuth round-trip must finish in the SAME account that started it:
+    # a state minted for another user/room cannot attach a Page token here.
+    try:
+        state_uid = int(state_data.get('user_id'))
+    except (TypeError, ValueError):
+        state_uid = None
+    if state_uid is None or state_uid != int(current_user.id):
+        return "Lyen OAuth la pa valab pou kont sa a. Reprann operasyon an.", 403
+
+    room_id = state_data.get('room_id')
     room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first() if room_id else None
     if not room:
         return "Lyen OAuth la ekspire oswa sal la pa jwenn. Reprann operasyon an.", 400
+
+    is_admin = bool(getattr(current_user, 'is_admin', False))
+    if not _room_owner(room) and not is_admin:
+        return "Se sèl pwopriyetè sal la ki ka konekte Facebook.", 403
 
     back = lambda status: redirect(url_for('konferans.room', room_code=room.room_code, fb=status))
 
@@ -2996,7 +3114,16 @@ def facebook_callback():
         pages = facebook_live.list_pages(long_token)
         if not pages:
             return back('no_pages')
-        conn = _fb_save_connection(current_user.id, pages[0])
+        # Prefer the Page already linked to this account; only fall back to
+        # the first Page returned when the user has never linked one.
+        prev_conn = _fb_get_connection(current_user.id)
+        chosen_page = pages[0]
+        if prev_conn and prev_conn.account_id:
+            for p in pages:
+                if str(p.get('id') or '') == str(prev_conn.account_id):
+                    chosen_page = p
+                    break
+        conn = _fb_save_connection(current_user.id, chosen_page)
         if not conn:
             return back('store_failed')
         return back('connected')
@@ -3041,6 +3168,9 @@ def start_stream_session(room_id):
     The raw stream key is never persisted — only a masked version.
     Broadcasts 'streaming_started' to the whole room.
     """
+    fb_live_id = None
+    fb_page_token = None
+    session_stored = False
     try:
         room = KonferansRoom.query.filter_by(room_id=room_id, is_active=True).first()
         if not room:
@@ -3049,6 +3179,14 @@ def start_stream_session(room_id):
         is_admin = bool(getattr(current_user, 'is_admin', False))
         if not _room_owner(room) and not is_admin:
             return jsonify({'success': False, 'error': 'Se sèl pwopriyetè sal la ki ka kòmanse yon difizyon Live.'}), 403
+
+        # Billing gate BEFORE any external side effect (no orphan Facebook broadcast).
+        if not is_admin and _billing_locked_for(room_id):
+            return jsonify({
+                'success': False,
+                'billing_locked': True,
+                'error': 'Sal la fèmen paske tan gratis la fini. Abonnen pou 500 Gkach pa mwa anvan ou kòmanse yon Live.',
+            }), 402
 
         data = request.get_json(silent=True) or {}
         platform = (data.get('platform') or '').strip().lower()
@@ -3062,7 +3200,6 @@ def start_stream_session(room_id):
 
         # --- Facebook auto-Live: KONFERANS creates the broadcast and reads the
         # ingest URL + stream key itself, so the owner only clicks "Kòmanse Live".
-        fb_live_id = None
         if platform == 'facebook' and data.get('use_facebook_api'):
             if _session_get(room_id):
                 return jsonify({
@@ -3094,20 +3231,28 @@ def start_stream_session(room_id):
             ingest_url = fb_live['ingest_url']
             stream_key = fb_live['stream_key']
             fb_live_id = fb_live['live_id']
+            fb_page_token = page_token
 
         # WhatsApp target = local conference save (no RTMP ingest needed here)
         if platform != 'whatsapp':
             if not ingest_url:
+                _fb_end_live_best_effort(fb_live_id, fb_page_token)
                 return jsonify({'success': False, 'error': 'Server URL (ingest) obligatwa pou difizyon RTMP.'}), 400
             if not (ingest_url.startswith('rtmp://') or ingest_url.startswith('rtmps://')):
+                _fb_end_live_best_effort(fb_live_id, fb_page_token)
                 return jsonify({'success': False, 'error': 'Server URL dwe kòmanse ak rtmp:// oubyen rtmps://.'}), 400
             ok_url, url_err = stream_relay.validate_ingest_url(ingest_url)
             if not ok_url:
+                _fb_end_live_best_effort(fb_live_id, fb_page_token)
                 return jsonify({'success': False, 'error': url_err}), 400
             if len(stream_key) < 4:
+                _fb_end_live_best_effort(fb_live_id, fb_page_token)
                 return jsonify({'success': False, 'error': 'Stream Key a obligatwa (minimum 4 karaktè).'}), 400
 
         if _session_get(room_id):
+            # Lost a race with another start: close the Facebook broadcast we
+            # just created so it is not left running on Meta's side with no feed.
+            _fb_end_live_best_effort(fb_live_id, fb_page_token)
             return jsonify({
                 'success': False,
                 'error': 'Yon difizyon Live deja an kous pou sal sa a.',
@@ -3153,6 +3298,7 @@ def start_stream_session(room_id):
             'facebook_live_id': fb_live_id,
             'facebook_user_id': int(current_user.id) if fb_live_id else None,
         })
+        session_stored = True
 
         payload = _stream_session_payload(room_id) or {}
         _so_emit_stream('streaming_started', payload, room_id)
@@ -3183,6 +3329,10 @@ def start_stream_session(room_id):
 
     except Exception as e:
         db.session.rollback()
+        # If a Facebook broadcast was created but the session was never stored,
+        # end it; otherwise it would stay "live" on Meta without any feed.
+        if fb_live_id and not session_stored:
+            _fb_end_live_best_effort(fb_live_id, fb_page_token)
         print(f"Error starting stream: {e}")
         return jsonify({'success': False, 'error': 'Erè nan kòmansman difizyon an.'}), 500
 
@@ -3587,7 +3737,16 @@ def set_allow_download(room_id):
             return jsonify({'success': False, 'message': 'Se sèl pwopriyetè oubyen admin ki ka chanje sa.'}), 403
 
         data = request.get_json(silent=True) or request.form or {}
-        allow = bool(data.get('allow_download'))
+        raw_allow = data.get('allow_download')
+        if isinstance(raw_allow, bool):
+            allow = raw_allow
+        elif isinstance(raw_allow, (int, float)):
+            allow = raw_allow != 0
+        elif isinstance(raw_allow, str):
+            # bool('false') was True: only explicit truthy strings turn it on.
+            allow = raw_allow.strip().lower() in ('1', 'true', 'on', 'yes')
+        else:
+            allow = False
         try:
             room.allow_download = allow
             db.session.commit()
@@ -3751,11 +3910,18 @@ def download_recording(filename):
             # to hand out. The participant must go through the approval flow.
             return ("Konferans sa a sou dispozitif pwopriyetè a. "
                     "Tanpri mande apwobasyon li nan sal la."), 404
-        if rec and not is_admin:
-            room = KonferansRoom.query.filter_by(room_id=rec.room_id).first() if rec.room_id else None
-            is_owner = _room_owner(room)
-            if not is_owner:
-                return "Ou pa gen dwa telechaje dosye sa a.", 403
+        if rec is None and not is_admin:
+            # A stray file with no DB row is not a public recording.
+            return "Dosye sa a pa disponib.", 403
+        if rec is not None:
+            expires_at = getattr(rec, 'expires_at', None)
+            if expires_at is not None and expires_at < datetime.utcnow():
+                return "Dosye sa a ekspire epi li pa disponib pou telechajman.", 410
+            if not is_admin:
+                room = KonferansRoom.query.filter_by(room_id=rec.room_id).first() if rec.room_id else None
+                is_owner = _room_owner(room)
+                if not is_owner:
+                    return "Ou pa gen dwa telechaje dosye sa a.", 403
         return send_from_directory(recordings_dir, safe, as_attachment=True)
 
     except Exception as e:
@@ -3792,13 +3958,24 @@ def upload_media():
         except Exception:
             pass
         if not is_owner:
-            current_name = (getattr(current_user, 'name', None) or getattr(current_user, 'pseudo', None) or '').strip()
-            active_names = {
-                str(name).strip().casefold()
-                for name in active_rooms.get(room_id, {}).get('participants', [])
-                if name
-            }
-            if not current_user.is_authenticated or not current_name or current_name.casefold() not in active_names:
+            # Locked class: participants cannot share media (owner/admin still can).
+            if getattr(room, 'class_locked', False):
+                return jsonify({'success': False, 'message': 'Mòd Klas aktif: pataje medya fèmen pou patisipan yo.'}), 403
+            # Authorize through the socket identity (user id), not the display
+            # name chosen in the lobby: a signed-in participant whose lobby name
+            # differs from their account name is still a legitimate participant.
+            uid = getattr(current_user, 'id', None)
+            participants = room_socket_users.get(room_id, {}) or {}
+            is_participant = False
+            if uid is not None:
+                for ident in participants.values():
+                    try:
+                        if ident.get('user_id') is not None and int(ident.get('user_id')) == int(uid):
+                            is_participant = True
+                            break
+                    except (TypeError, ValueError):
+                        continue
+            if not current_user.is_authenticated or not is_participant:
                 return jsonify({'success': False, 'message': 'Se patisipan ki nan sesyon an sèlman ki ka pataje medya.'}), 403
 
         # Check file present
@@ -3867,7 +4044,8 @@ def upload_media():
             'success': True,
             'url': file_url,
             'filename': unique_name,
-            'original_name': file.filename,
+            # Never echo a client filesystem path ("C:\\Users\\..."): basename only.
+            'original_name': os.path.basename(str(file.filename).replace('\\', '/'))[:200],
             'media_type': media_type,
             'size': file_size
         })

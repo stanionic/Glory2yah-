@@ -2141,12 +2141,23 @@
     let autoBandwidth = true;
     let poorConnCount = 0;
 
+    // Toasts embed a small static FontAwesome <i> icon from call sites; every
+    // other character (user names, server messages, file names) must stay text.
+    function sanitizeToastHtml(msg) {
+        const raw = String(msg == null ? '' : msg);
+        const iconRe = /<i\s+class="([\w\s\-]+)"\s*><\/i>/g;
+        const icons = [];
+        raw.replace(iconRe, (m, cls) => { icons.push(cls); return ''; });
+        const text = escapeHtml(raw.replace(iconRe, '\u0000'));
+        return text.replace(/\u0000/g, () => `<i class="${escapeHtml(icons.shift() || '')}"></i>`);
+    }
+
     function showToast(msg, kind = 'info', duration = 5200) {
         const tc = document.getElementById('toastContainer');
         if (!tc) return;
         const t = document.createElement('div');
         t.className = `konf-toast ${kind}`;
-        t.innerHTML = msg;
+        t.innerHTML = sanitizeToastHtml(msg);
         tc.appendChild(t);
         setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateX(40px)'; t.style.transition = 'all 0.3s'; }, duration - 300);
         setTimeout(() => { t.remove(); }, duration);
@@ -2980,6 +2991,11 @@
         mediaFileInput.addEventListener('change', async function(e) {
             const file = e.target.files[0];
             if (!file) return;
+            if (window.__roomLocks && window.__roomLocks.class_locked && !isOwner) {
+                showToast('<i class="fas fa-lock"></i> Mòd Klas aktif — pataje medya fèmen pou patisipan yo.', 'warn', 4500);
+                mediaFileInput.value = '';
+                return;
+            }
             const uploadBtn = document.getElementById('uploadMediaBtn');
             uploadBtn.innerHTML = '<span class="konf-ctrl-icon"><i class="fas fa-spinner fa-spin"></i></span> <span>Chaje...</span>';
             uploadBtn.disabled = true;
@@ -3004,7 +3020,8 @@
                 showToast('<i class="fas fa-exclamation-triangle"></i> Erè pandan telechajman.', 'danger', 5000);
             } finally {
                 uploadBtn.innerHTML = '<span class="konf-ctrl-icon"><i class="fas fa-photo-video"></i></span> <span>Medya</span>';
-                uploadBtn.disabled = false;
+                // Respect an active Class-mode lock set while the upload was running.
+                uploadBtn.disabled = !!(window.__roomLocks && window.__roomLocks.class_locked && !isOwner);
                 mediaFileInput.value = '';
             }
         });
@@ -3049,14 +3066,28 @@
         `;
         document.body.appendChild(dialog);
         const preview = document.getElementById('mediaDialogPreview');
-        if (mediaData.media_type === 'image') {
-            preview.innerHTML = `<img src="${mediaUrl}" alt="Preview">`;
-        } else if (mediaData.media_type === 'video') {
-            preview.innerHTML = `<video src="${mediaUrl}" controls></video>`;
-        } else if (mediaData.media_type === 'audio') {
-            preview.innerHTML = `<audio src="${mediaUrl}" controls style="width:100%"></audio>`;
+        const safeUrl = safeMediaUrl(mediaUrl);
+        preview.replaceChildren();
+        if (mediaData.media_type === 'image' && safeUrl) {
+            const img = document.createElement('img');
+            img.src = safeUrl; img.alt = 'Preview';
+            preview.appendChild(img);
+        } else if (mediaData.media_type === 'video' && safeUrl) {
+            const vid = document.createElement('video');
+            vid.src = safeUrl; vid.controls = true;
+            preview.appendChild(vid);
+        } else if (mediaData.media_type === 'audio' && safeUrl) {
+            const aud = document.createElement('audio');
+            aud.src = safeUrl; aud.controls = true; aud.style.width = '100%';
+            preview.appendChild(aud);
         } else {
-            preview.innerHTML = `<div class="konf-media-dialog-file"><i class="fas fa-file"></i> ${mediaData.original_name}</div>`;
+            const fileBox = document.createElement('div');
+            fileBox.className = 'konf-media-dialog-file';
+            const icon = document.createElement('i');
+            icon.className = 'fas fa-file';
+            fileBox.appendChild(icon);
+            fileBox.appendChild(document.createTextNode(' ' + String(mediaData.original_name || 'Medya')));
+            preview.appendChild(fileBox);
         }
         document.getElementById('mediaShareMain').onclick = () => {
             socket.emit('share_media', {
@@ -3340,8 +3371,13 @@
     });
 
     function formatMediaMessage(mediaData) {
-        const mediaUrl = escapeHtml(getMediaUrl(mediaData));
+        // URL must pass the safeMediaUrl scheme check before going into an
+        // attribute (javascript:/data: URLs were only HTML-escaped, not blocked).
+        const mediaUrl = escapeHtml(safeMediaUrl(getMediaUrl(mediaData)));
         const originalName = escapeHtml(mediaData.original_name || 'Medya');
+        if (!mediaUrl) {
+            return `<span class="konf-chat-media-file"><i class="fas fa-file"></i> ${originalName}</span>`;
+        }
         if (mediaData.media_type === 'image') {
             return `<a href="${mediaUrl}" target="_blank" rel="noopener"><img src="${mediaUrl}" alt="${originalName}" class="konf-chat-media-image"></a>`;
         } else if (mediaData.media_type === 'video') {
@@ -3355,12 +3391,19 @@
 
     // Receive media from other users
     socket.on('media_shared', (data) => {
-        addMediaToLibrary(data);
-        if (data.display_mode === 'main') {
-            showMediaInMain(data);
-            showToast(`<i class="fas fa-photo-video"></i> ${data.user_name} pataje yon medya.`, 'info', 4000);
-        } else if (data.display_mode === 'chat') {
-            addChatMessage(data.user_name, formatMediaMessage(data), false, false, true);
+        if (!data) return;
+        const safeType = ['image', 'video', 'audio', 'document', 'file'].includes(data.media_type) ? data.media_type : 'document';
+        if (!safeMediaUrl(getMediaUrl(data))) {
+            showToast(`<i class="fas fa-exclamation-triangle"></i> ${escapeHtml(data.user_name || 'Yon patisipan')} voye yon lyen medya ki pa aksepte.`, 'warn', 4000);
+            return;
+        }
+        const safeData = Object.assign({}, data, { media_type: safeType });
+        addMediaToLibrary(safeData);
+        if (safeData.display_mode === 'main') {
+            showMediaInMain(safeData);
+            showToast(`<i class="fas fa-photo-video"></i> ${escapeHtml(safeData.user_name || 'Yon patisipan')} pataje yon medya.`, 'info', 4000);
+        } else if (safeData.display_mode === 'chat') {
+            addChatMessage(safeData.user_name || 'Patisipan', formatMediaMessage(safeData), false, false, true);
         }
     });
 
@@ -3444,6 +3487,10 @@
         showToast(`<i class="fas fa-tv"></i> ${escapeHtml(entry.original_name || 'Medya')} afiche.`, 'info', 2500);
     }
     function libraryChat(id) {
+        if (window.__roomLocks && window.__roomLocks.class_locked && !isOwner) {
+            showToast('<i class="fas fa-lock"></i> Mòd Klas aktif — pataje medya fèmen.', 'warn', 4000);
+            return;
+        }
         const entry = getLibraryEntry(id);
         if (!entry) return;
         socket.emit('share_media', {
@@ -4503,6 +4550,16 @@
         const camBtn = document.getElementById('toggleVideo');
         if (chatInput) chatInput.disabled = !!locks.chat_locked && !isOwner;
         if (sendBtn) sendBtn.disabled = !!locks.chat_locked && !isOwner;
+        // Class mode: participants cannot share media (upload / forward from library).
+        const classLocked = !!locks.class_locked && !isOwner;
+        const uploadMediaBtnEl = document.getElementById('uploadMediaBtn');
+        if (uploadMediaBtnEl) {
+            uploadMediaBtnEl.disabled = classLocked;
+            uploadMediaBtnEl.style.opacity = classLocked ? '0.4' : '';
+            uploadMediaBtnEl.title = classLocked
+                ? 'Mòd Klas aktif — pataje medya fèmen pou patisipan yo.'
+                : 'Pataje imaj/videyo/dokiman nan chat';
+        }
         // If mic locked and user is not owner, force-mute local audio NOW
         if (locks.mic_locked && !isOwner && localStream) {
             const t = localStream.getAudioTracks()[0];
@@ -4705,6 +4762,7 @@
     let streamModalPlatform = null;   // platform currently open in the modal
     let liveStreamActive = false;     // RTMP live session running
     let waSave = null;                // active WhatsApp audio-save: {recorder, chunks}
+    let waSaveServerSession = false;  // true only once /api/stream/start accepted the session
     let liveRelay = null;             // active browser->ffmpeg relay: {recorder, raf, audioCtx, stream, canvas}
     let streamFbStatus = null;        // last /api/facebook/status result (facebook platform only)
 
@@ -4777,13 +4835,15 @@
             error:         ['Erè nan koneksyon Facebook la.', 'error']
         };
         const m = messages[fb] || ['Koneksyon Facebook: ' + fb, 'error'];
-        if (typeof showToast === 'function') showToast('<i class="fab fa-facebook"></i> ' + m[0], m[1], 6000);
-        if (fb === 'connected' && window.history.replaceState) {
+        if (typeof showToast === 'function') showToast('<i class="fab fa-facebook"></i> ' + escapeHtml(m[0]), m[1], 6000);
+        if (window.history.replaceState) {
             const url = new URL(window.location.href);
             url.searchParams.delete('fb');
             window.history.replaceState({}, '', url);
         }
     }
+    // Run once on page load: shows the ?fb= OAuth result and cleans the URL.
+    try { handleFacebookRedirect(); } catch (_) {}
 
     function setStreamMenuLiveState(on, platformLabel) {
         liveStreamActive = !!on;
@@ -4885,7 +4945,12 @@
             });
             const j = await r.json();
             if (!r.ok || !j.success) {
-                showStreamStatus(`<i class="fas fa-exclamation-circle"></i> ${j.error || 'Erè.'}`, true);
+                if (j.billing_locked) {
+                    closeStreamSetup();
+                    enforceBillingLock(j.error);
+                    return;
+                }
+                showStreamStatus(`<i class="fas fa-exclamation-circle"></i> ${escapeHtml(j.error || 'Erè.')}`, true);
                 if (j.needs_connect) refreshFacebookStatus();
                 return;
             }
@@ -5001,8 +5066,10 @@
     }
 
     async function stopStreaming() {
-        stopLiveRelay();
+        // Ask BEFORE tearing the relay down: cancelling the confirm used to
+        // leave the broadcast running server-side while the local relay was dead.
         if (!confirm('Èske ou vle sispann difizyon Live an?')) return;
+        stopLiveRelay();
         // Kill the ffmpeg publisher in the worker that owns THIS socket — the
         // HTTP stop below may land on a different gunicorn worker.
         try { socket.emit('stream_stop', { room_id: roomId }); } catch (_) {}
@@ -5108,12 +5175,25 @@
         }
         try {
             // Announce the session (banner for everyone) as "WhatsApp save"
-            await fetch(`/konferans/api/stream/start/${encodeURIComponent(roomId)}`, {
+            const startResp = await fetch(`/konferans/api/stream/start/${encodeURIComponent(roomId)}`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
                 body: JSON.stringify({ platform: 'whatsapp', title: title || 'Anrejistreman Odio Konferans' })
             });
+            let startData = {};
+            try { startData = await startResp.json(); } catch (_) {}
+            if (!startResp.ok || !startData.success) {
+                try { mix.ctx.close(); } catch (_) {}
+                if (startData && startData.billing_locked) {
+                    closeStreamSetup();
+                    enforceBillingLock(startData.error);
+                    return;
+                }
+                showStreamStatus(`<i class="fas fa-exclamation-circle"></i> ${escapeHtml((startData && startData.error) || 'Pa t ka kòmanse sesyon anrejistreman an.')}`, true);
+                return;
+            }
+            waSaveServerSession = true;
             setStreamMenuLiveState(true, 'Sove Konferans (WhatsApp)');
 
             const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
@@ -5137,11 +5217,21 @@
     }
 
     async function finishWhatsAppSave(sink, title) {
-        try {
-            await fetch(`/konferans/api/stream/stop/${encodeURIComponent(roomId)}`, {
-                method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': getCSRFToken() }
-            });
-        } catch (_) {}
+        // Only ask the server to stop a session WE actually started; stopping
+        // unconditionally after a refused start could kill someone else's live.
+        if (waSaveServerSession) {
+            waSaveServerSession = false;
+            try {
+                const stopResp = await fetch(`/konferans/api/stream/stop/${encodeURIComponent(roomId)}`, {
+                    method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': getCSRFToken() }
+                });
+                if (!stopResp.ok && stopResp.status !== 404) {
+                    showToast('<i class="fas fa-exclamation-triangle"></i> Sesyon Live a pa t fèmen nèt — sispann li nan meni Live.', 'warn', 5000);
+                }
+            } catch (_) {
+                showToast('<i class="fas fa-exclamation-triangle"></i> Sesyon Live a pa t fèmen nèt — sispann li nan meni Live.', 'warn', 5000);
+            }
+        }
         // `sink` is the writer returned by makeRecordingSink(), not an array of
         // chunks: close() flushes the pending OPFS writes, then getBlob()
         // returns the finished file (memory sinks return their own Blob).
@@ -5638,6 +5728,14 @@
             }
         } catch (_) {}
         try { socket.emit('stop_recording', { room_id: roomId }); } catch (_) {}
+        // A client-detected lock must also send the explicit stream stop so the
+        // ffmpeg publisher in THIS socket's worker is killed immediately.
+        try { socket.emit('stream_stop', { room_id: roomId }); } catch (_) {}
+        try {
+            fetch(`/konferans/api/stream/stop/${encodeURIComponent(roomId)}`, {
+                method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': getCSRFToken() }
+            }).catch(() => {});
+        } catch (_) {}
         openBillingModal('danger', 'Sal la fèmen',
             reason || `Tan gratis la fini epi abònman an pa aktif. Abonnen pou ${MONTHLY_PRICE} Gkach pa mwa pou kontinye.`);
     }

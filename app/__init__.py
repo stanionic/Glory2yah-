@@ -204,6 +204,98 @@ def create_app(config_name=None):
     csrf.init_app(app)
     limiter.init_app(app)
 
+    # ===== OFFLINE-FIRST SYNC (PWA queue replay idempotency) =====
+    # g2y-offline.js queues mutating requests made while offline and replays
+    # them when connectivity returns, tagging each with X-G2Y-Offline-Op.
+    # The first successful execution is stored; duplicate replays of the same
+    # operation id return the stored response instead of running the view twice.
+    try:
+        from app.models.offline_operation import OfflineOperation as _OfflineOp  # noqa: F401
+    except Exception:
+        pass
+
+    @app.before_request
+    def _g2y_offline_replay_lookup():
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return None
+        op_id = (request.headers.get('X-G2Y-Offline-Op') or '').strip()
+        if not op_id:
+            return None
+        import re as _re_op
+        if not _re_op.fullmatch(r'[A-Za-z0-9_-]{8,72}', op_id):
+            return None
+        try:
+            from app.models.offline_operation import OfflineOperation
+            from flask import Response as _Resp
+            rec = OfflineOperation.query.filter_by(op_id=op_id).first()
+            if rec is not None:
+                return _Resp(
+                    rec.response_body or '',
+                    status=rec.status_code or 200,
+                    content_type=rec.content_type or 'application/json',
+                    headers={'X-G2Y-Offline-Replay': 'duplicate'},
+                )
+        except Exception:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+        try:
+            from flask import g as _g_op
+            _g_op._g2y_offline_op = op_id
+        except Exception:
+            pass
+        return None
+
+    @app.after_request
+    def _g2y_offline_replay_record(response):
+        try:
+            from flask import g as _g_op
+            op_id = getattr(_g_op, '_g2y_offline_op', None)
+            if not op_id:
+                return response
+            if response.status_code >= 400:
+                # 401/403/419 (expired session/CSRF) and validation errors must
+                # stay retryable; redirects (PRG) are already idempotent views.
+                return response
+            if response.is_streamed or response.direct_passthrough:
+                return response
+            if (response.mimetype or '') not in ('application/json', 'text/html', 'text/plain'):
+                return response
+            if (request.path or '').startswith(('/auth/', '/admin/')):
+                return response
+            body = response.get_data()
+            if len(body) > 200_000:
+                return response
+            uid = None
+            try:
+                from flask_login import current_user as _cu_op
+                if _cu_op and _cu_op.is_authenticated:
+                    uid = str(_cu_op.get_id())[:64]
+            except Exception:
+                pass
+            try:
+                from app.models.offline_operation import OfflineOperation
+                if OfflineOperation.query.filter_by(op_id=op_id).first() is None:
+                    db.session.add(OfflineOperation(
+                        op_id=op_id,
+                        user_id=uid,
+                        method=(request.method or 'POST')[:10],
+                        path=(request.path or '')[:512],
+                        status_code=response.status_code,
+                        content_type=(response.content_type or 'application/json')[:160],
+                        response_body=body.decode('utf-8', errors='replace'),
+                    ))
+                    db.session.commit()
+            except Exception:
+                db.session.rollback()
+        except Exception:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+        return response
+
     @limiter.request_filter
     def _exempt_assets_and_sockets():
         """Static files, Socket.IO and health checks never count against the flood guard."""
@@ -339,11 +431,15 @@ def create_app(config_name=None):
         _cors_origins = []
     else:
         _cors_origins = "*"
-    if redis_client:
+    # Flask-SocketIO's test client cannot run when a message queue is configured
+    # ("Test client cannot be used with a message queue"), so never attach one
+    # in testing mode even if a local Redis happens to be reachable.
+    if redis_client and not app.config.get('TESTING'):
         socketio.init_app(app, cors_allowed_origins=_cors_origins, message_queue=app.config['REDIS_URL'])
     else:
         socketio.init_app(app, cors_allowed_origins=_cors_origins)
-        app.logger.warning('SocketIO running without Redis message queue')
+        if not app.config.get('TESTING'):
+            app.logger.warning('SocketIO running without Redis message queue')
 
     # Private per-user room so NotificationHub.send_realtime() reaches the
     # logged-in browser in real time (reward clicks, shares and sales).
@@ -2384,34 +2480,38 @@ def register_error_handlers(app):
         if request.is_secure or app.config.get('SESSION_COOKIE_SECURE'):
             response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
         nonce = getattr(request, '_csp_nonce', None)
-        if nonce:
-            response.headers['Content-Security-Policy'] = (
-                "default-src 'self'; "
-                f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
-                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
-                "img-src 'self' data: https: blob:; "
-                "font-src 'self' https://cdnjs.cloudflare.com data:; "
-                "media-src 'self' https: blob:; "
-                "connect-src 'self' wss: ws: https:; "
-                "frame-src 'self' https:; "
-                "object-src 'none'; "
-                "base-uri 'self'; "
-                "form-action 'self' https://wa.me https://api.whatsapp.com"
-            )
-        else:
-            response.headers['Content-Security-Policy'] = (
-                "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
-                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
-                "img-src 'self' data: https: blob:; "
-                "font-src 'self' https://cdnjs.cloudflare.com data:; "
-                "media-src 'self' https: blob:; "
-                "connect-src 'self' wss: ws: https:; "
-                "frame-src 'self' https:; "
-                "object-src 'none'; "
-                "base-uri 'self'; "
-                "form-action 'self' https://wa.me https://api.whatsapp.com"
-            )
+        # A view may supply a stricter, purpose-built CSP (e.g. the Wi-Fi portal
+        # ticket handoff, which must allow form-action to the LAN gateway origin).
+        # Never overwrite it with the global default.
+        if 'Content-Security-Policy' not in response.headers:
+            if nonce:
+                response.headers['Content-Security-Policy'] = (
+                    "default-src 'self'; "
+                    f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+                    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+                    "img-src 'self' data: https: blob:; "
+                    "font-src 'self' https://cdnjs.cloudflare.com data:; "
+                    "media-src 'self' https: blob:; "
+                    "connect-src 'self' wss: ws: https:; "
+                    "frame-src 'self' https:; "
+                    "object-src 'none'; "
+                    "base-uri 'self'; "
+                    "form-action 'self' https://wa.me https://api.whatsapp.com"
+                )
+            else:
+                response.headers['Content-Security-Policy'] = (
+                    "default-src 'self'; "
+                    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+                    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+                    "img-src 'self' data: https: blob:; "
+                    "font-src 'self' https://cdnjs.cloudflare.com data:; "
+                    "media-src 'self' https: blob:; "
+                    "connect-src 'self' wss: ws: https:; "
+                    "frame-src 'self' https:; "
+                    "object-src 'none'; "
+                    "base-uri 'self'; "
+                    "form-action 'self' https://wa.me https://api.whatsapp.com"
+                )
         # User uploads live in OUR origin. Script-capable types (SVG, HTML, XML...) must never run there:
         # served as a sandboxed download with no script allowed. Protects files uploaded before the fix too.
         path = (request.path or '').lower()
@@ -2419,6 +2519,28 @@ def register_error_handlers(app):
                 os.path.splitext(path)[1] in ('.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml', '.xsl', '.shtml'):
             response.headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
             response.headers['Content-Disposition'] = 'attachment'
+        # Offline-first layer (IndexedDB write queue + status bar) on every HTML
+        # page so all modules stay usable offline and sync when back online.
+        # External same-origin script, allowed by the global CSP (script-src 'self').
+        try:
+            if (getattr(response, 'mimetype', '') == 'text/html'
+                    and not getattr(response, 'direct_passthrough', False)
+                    and not getattr(response, 'is_streamed', False)
+                    and response.status_code not in (204, 304)
+                    and 'g2y-offline.js' not in response.headers.get('X-G2Y-Offline-Injected', '')):
+                html = response.get_data(as_text=True)
+                if html and 'g2y-offline.js' not in html and '</body>' in html.lower():
+                    tag = '\n<script src="/static/js/g2y-offline.js?v=4" defer></script>\n'
+                    marker = '</body>'
+                    idx = html.lower().rfind(marker)
+                    if idx != -1:
+                        html = html[:idx] + tag + html[idx:]
+                        response.set_data(html)
+                        if response.headers.get('Content-Length'):
+                            response.headers['Content-Length'] = str(len(response.get_data()))
+                        response.headers['X-G2Y-Offline-Injected'] = '1'
+        except Exception:
+            pass
         return response
 
     @app.errorhandler(404)

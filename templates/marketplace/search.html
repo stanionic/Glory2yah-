@@ -26,9 +26,12 @@
             {% set p_id = product.ad_id if product is mapping else product.get('ad_id','') %}
             {% set p_title = product.title if product is mapping else product.get('title','') %}
             {% set p_price = product.price_gkach if product is mapping else product.get('price_gkach', 0) %}
-            {% set p_images = product.images if product is mapping else product.get('images', []) %}
+            {% set p_images = product.get_images_list() if not (product is mapping) else product.get('images', []) %}
             {% set p_likes = product.like_count if product is mapping else product.get('like_count', 0) %}
             {% set p_views = product.view_count if product is mapping else product.get('view_count', 0) %}
+            {% set p_type = product.get('ad_type','sell') if product is mapping else (product.ad_type or 'sell') %}
+            {% set p_qty = product.get('quantity') if product is mapping else product.quantity %}
+            {% set p_in_stock = (p_type == 'sell') and (p_qty is none or p_qty > 0) %}
 
             <div class="product-card">
                 <a href="/ad/{{ p_id }}" class="product-link">
@@ -53,6 +56,11 @@
                                 <span class="price-free">Gratis</span>
                                 {% endif %}
                             </div>
+                            {% if p_in_stock %}
+                            <button type="button" class="cart-btn-sm" data-ad-id="{{ p_id }}" aria-label="Ajoute nan panyen"><span>🛒</span></button>
+                            {% elif p_type == 'sell' %}
+                            <span class="sold-out-badge">Fini</span>
+                            {% endif %}
                         </div>
                     </div>
                 </a>
@@ -67,11 +75,55 @@
         {% endif %}
     </div>
 
-    <!-- Back link -->
-    <div class="search-back">
-        <a href="/mache/"><i class="fas fa-arrow-left"></i> Retounen nan Mache</a>
+    <!-- Pager -->
+    <div class="search-back" style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+        {% if page and page > 1 %}
+        <a href="/mache/search?q={{ query|urlencode }}&page={{ page - 1 }}"><i class="fas fa-arrow-left"></i> Paj anvan</a>
+        {% endif %}
+        {% if products and products|length >= 20 %}
+        <a href="/mache/search?q={{ query|urlencode }}&page={{ (page or 1) + 1 }}">Paj apre <i class="fas fa-arrow-right"></i></a>
+        {% endif %}
+        <a href="/mache/"><i class="fas fa-store"></i> Retounen nan Mache</a>
     </div>
 </div>
+
+<script>
+(function () {
+    // Add-to-cart posts (POST only) and works with the offline mutation queue.
+    async function addFromSearch(btn) {
+        const adId = btn.dataset.adId;
+        if (!adId || btn.disabled) return;
+        btn.disabled = true;
+        try {
+            const r = await fetch('/cart/add/' + encodeURIComponent(adId), {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: 'quantity=1'
+            });
+            const j = await r.json().catch(() => ({}));
+            const ok = r.ok && j.success !== false;
+            if (ok && typeof updateCartBadge === 'function') updateCartBadge();
+            if (typeof showToast === 'function') showToast(ok ? '✅ Pwodwi ajoute nan panyen!' : (j.message || 'Pa t ka ajoute nan panyen.'));
+            else if (!ok) alert(j.message || 'Pa t ka ajoute nan panyen.');
+        } catch (e) {
+            if (typeof showToast === 'function') showToast('✅ Demann ou an anrejistre — n ap eseye ankò.');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+    document.querySelectorAll('.cart-btn-sm[data-ad-id]').forEach(function (btn) {
+        btn.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            addFromSearch(btn);
+        });
+    });
+})();
+</script>
 
 <style>
 .search-page {
@@ -204,6 +256,29 @@
     font-weight: 700;
     color: #059669;
     font-size: 1rem;
+}
+.product-card { position: relative; }
+.cart-btn-sm {
+    width: 34px;
+    height: 34px;
+    border: none;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    color: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+.cart-btn-sm:disabled { opacity: .6; cursor: wait; }
+.sold-out-badge {
+    font-size: 11px;
+    font-weight: 700;
+    color: #b91c1c;
+    background: #fee2e2;
+    border-radius: 8px;
+    padding: 4px 8px;
 }
 .empty-marketplace {
     grid-column: 1 / -1;

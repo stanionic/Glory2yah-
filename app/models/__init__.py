@@ -31,6 +31,8 @@ from app.models.notification import (
 from app.models.otp import OtpCode
 from app.models.account_report import AccountReport
 
+from app.models.offline_operation import OfflineOperation
+
 try:
     from app.models.elearning import (
         ElAssignment,
@@ -92,6 +94,7 @@ __all__ = [
     'KonferansPayment',
     'OtpCode',
     'AccountReport',
+    'OfflineOperation',
 ]
 
 if _ELEARNING_OK:

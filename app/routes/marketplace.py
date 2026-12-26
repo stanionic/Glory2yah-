@@ -11,48 +11,6 @@ from app.utils.validators import validate_pagination, sanitize_text, ValidationE
 marketplace_bp = Blueprint('marketplace', __name__, url_prefix='/mache')
 
 
-# #region debug-point A:marketplace-index-entry
-# Instrumentation: reports entry/exit counts, category filter, product count,
-# fallback usage counts to Debug Server (local NDJSON fallback if server down)
-import json as _dbg_json, os as _dbg_os, threading as _dbg_thr, time as _dbg_time
-_DBG_P = '.dbg/marketplace-approved-ads-empty-state.env'
-_DBG_U, _DBG_S = 'http://127.0.0.1:7777/event', 'marketplace-approved-ads-empty-state'
-try:
-    with open(_DBG_P) as _dbg_f:
-        _dbg_c = _dbg_f.read()
-        for _dbg_l in _dbg_c.split('\n'):
-            if _dbg_l.startswith('DEBUG_SERVER_URL='): _DBG_U = _dbg_l.split('=',1)[1].strip()
-            elif _dbg_l.startswith('DEBUG_SESSION_ID='): _DBG_S = _dbg_l.split('=',1)[1].strip()
-except Exception:
-    pass
-_DBG_LOCK = _dbg_thr.Lock()
-_DBG_NDJSON = '.dbg/trae-debug-log-marketplace-approved-ads-empty-state.ndjson'
-def _dbg_log(hypothesisId, msg, data=None, runId='post', location='marketplace.py'):
-    """Report debug event to Debug Server HTTP, else append locally to NDJSON."""
-    try:
-        import urllib.request as _ur
-        payload = {
-            'sessionId': _DBG_S, 'runId': runId, 'hypothesisId': hypothesisId,
-            'location': location, 'msg': '[DEBUG] '+msg,
-            'data': data or {}, 'ts': int(_dbg_time.time()*1000)
-        }
-        body = _dbg_json.dumps(payload).encode()
-        try:
-            req = _ur.Request(_DBG_U, data=body, headers={'Content-Type':'application/json'})
-            _ur.urlopen(req, timeout=1).read()
-            return
-        except Exception:
-            pass
-        # Fallback: write NDJSON locally
-        with _DBG_LOCK:
-            os.makedirs('.dbg', exist_ok=True)
-            with open(_DBG_NDJSON, 'a', encoding='utf-8') as f:
-                f.write(_dbg_json.dumps(payload)+'\n')
-    except Exception:
-        pass
-# #endregion
-
-
 def _safe_ad_to_dict(ad):
     """Robust version of ad.to_dict() — NEVER crashes on missing columns.
 
@@ -171,24 +129,14 @@ def index():
 
         # ALL admin-approved ads (sell AND publish) are displayed online in MACHE.
         # An ad becomes visible only once an ADMIN approves it
-        # (admin_status='approved'); anything still under_review / rejected stays offline.
+        # (admin_status='approved'); anything still under_review / rejected / deleted stays offline.
+        # Only `ad_type='sell'` listings are purchasable (the cart button is hidden
+        # for `publish` ads in the template and CartService enforces it server-side).
         from app.models.ad import Ad
-        query = Ad.query.filter_by(admin_status='approved')
-        # #region debug-point B:check-filter-chain (H2 H5)
-        from sqlalchemy import func as _sa_func
-        try:
-            total_db_approved = Ad.query.filter_by(admin_status='approved').count() or 0
-            total_db_sell_approved = Ad.query.filter_by(admin_status='approved', ad_type='sell').count() or 0
-            total_db_publish_approved = Ad.query.filter_by(admin_status='approved', ad_type='publish').count() or 0
-        except Exception:
-            total_db_approved = total_db_sell_approved = total_db_publish_approved = -1
-        _dbg_log('B', 'base query: ONLY (admin_status=approved, ad_type=sell). pre-filter chain.',
-                 {'category': category, 'sort_by': sort_by, 'page': page, 'per_page': per_page,
-                  'db_approved_total': total_db_approved,
-                  'db_approved_sell': total_db_sell_approved,
-                  'db_approved_publish': total_db_publish_approved},
-                 location='marketplace.py:index:pre-filter-sell-only')
-        # #endregion
+        query = Ad.query.filter(
+            Ad.admin_status == 'approved',
+            Ad.deleted_at.is_(None),
+        )
         if category != 'all':
             query = query.filter_by(category=category)
         if sort_by == 'price_low':
@@ -207,22 +155,8 @@ def index():
             ads = [_safe_ad_to_dict(ad) for ad in pagination.items]
         except Exception as conv_err:
             current_app.logger.error(f"marketplace index() conversion inner exception: {conv_err}\n{traceback.format_exc()}")
-            # #region debug-point D:safe-conversion-exception (H4)
-            _dbg_log('D', 'conversion inner exception (pagination items iter)',
-                     {'conv_err': str(conv_err), 'pagination_items_len': len(pagination.items)},
-                     location='marketplace.py:index:conv-exc')
-            # #endregion
             ads = []
 
-        # #region debug-point A:index-exit-success (H1 H2 H5)
-        from collections import Counter as _Cnt
-        types_cnt = dict(_Cnt(a.get('ad_type','?') for a in ads))
-        cats_cnt = dict(_Cnt(a.get('category','?') for a in ads))
-        _dbg_log('A', f'index() exit success: ads.len={len(ads)}; types={types_cnt}; categories={cats_cnt}',
-                 {'products_len': len(ads), 'per_type': types_cnt, 'per_category': cats_cnt,
-                  'category': category, 'sort_by': sort_by, 'total_count': pagination.total},
-                 location='marketplace.py:index:exit-ok')
-        # #endregion
         return render_template(
             'marketplace/index.html',
             products=ads,
@@ -238,11 +172,6 @@ def index():
         # CRITICAL: previously swallowed silently, empty products=[].
         # Log full stack trace for debugging in Render logs.
         current_app.logger.error(f"FATAL marketplace.index() exception: {e}\n{traceback.format_exc()}")
-        # #region debug-point A:index-exit-fatal (H4)
-        _dbg_log('A', f'index() FATAL exception swallowed — would return products=[]',
-                 {'exception': str(e), 'stack': traceback.format_exc()[:800]},
-                 location='marketplace.py:index:exit-fatal')
-        # #endregion
         return render_template(
             'marketplace/index.html',
             products=[],
@@ -264,15 +193,29 @@ def api_products():
             max_per_page=current_app.config['MAX_ITEMS_PER_PAGE']
         )
 
-        category_raw = request.args.get('category', 'all') or 'all'
-        category = category_raw.strip().lower()
+        category_raw = sanitize_text(request.args.get('category', 'all')) or 'all'
+        category = category_raw.strip().lower() or 'all'
+        sort_by_raw = sanitize_text(request.args.get('sort', 'recent')) or 'recent'
+        sort_by = sort_by_raw.strip().lower() or 'recent'
+        if sort_by not in ('recent', 'price_low', 'price_high', 'popular'):
+            sort_by = 'recent'
 
-        # ALL admin-approved ads (sell AND publish) go in Mache. Same filter as index().
+        # ALL admin-approved, non-deleted ads (sell AND publish) go in Mache. Same filter as index().
         from app.models.ad import Ad
-        query = Ad.query.filter_by(admin_status='approved')
+        query = Ad.query.filter(
+            Ad.admin_status == 'approved',
+            Ad.deleted_at.is_(None),
+        )
         if category != 'all':
             query = query.filter_by(category=category)
-        query = query.order_by(Ad.created_at.desc())
+        if sort_by == 'price_low':
+            query = query.order_by(Ad.price_gkach.asc())
+        elif sort_by == 'price_high':
+            query = query.order_by(Ad.price_gkach.desc())
+        elif sort_by == 'popular':
+            query = query.order_by(Ad.view_count.desc())
+        else:
+            query = query.order_by(Ad.created_at.desc())
         pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 
         ads = []
@@ -286,7 +229,8 @@ def api_products():
             'success': True,
             'products': ads,
             'page': page,
-            'has_more': len(ads) == per_page
+            'has_more': pagination.has_next,
+            'total': pagination.total,
         })
     except ValidationError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
@@ -299,8 +243,9 @@ def api_products():
 def search():
     """Search products in marketplace"""
     from app.utils.validators import validate_pagination, sanitize_text, ValidationError
+    query = ''
     try:
-        query = sanitize_text(request.args.get('q', ''))
+        query = sanitize_text(request.args.get('q', '') or '') or ''
         page, per_page = validate_pagination(
             request.args.get('page'),
             request.args.get('per_page'),

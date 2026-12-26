@@ -150,31 +150,36 @@ def renew_subscription(vendor, idempotency_key=None, ip=None, actor_user_id=None
     price = get_policy('subscription_price_gkach')
     ref = str(uuid.uuid4())
     whatsapp = vendor.user.whatsapp
+    ledger = None
 
-    try:
-        GkachService.deduct_balance(
-            whatsapp, price, transaction_type=LEDGER_TYPE, _commit=False,
-            description=f'UWZ subscription {vendor.vendor_uid} ref={ref}')
-    except ValidationError as e:
-        db.session.rollback()
-        _record_failure(vendor.id, price, str(e), ip, actor_user_id)
-        raise InsufficientFunds(str(e))
+    # A price of 0 is an allowed policy value (free platform). deduct_balance
+    # rejects amount < 1, so a free renewal must skip the GKach ledger entirely.
+    if price > 0:
+        try:
+            GkachService.deduct_balance(
+                whatsapp, price, transaction_type=LEDGER_TYPE, _commit=False,
+                description=f'UWZ subscription {vendor.vendor_uid} ref={ref}')
+        except ValidationError as e:
+            db.session.rollback()
+            _record_failure(vendor.id, price, str(e), ip, actor_user_id)
+            raise InsufficientFunds(str(e))
 
-    ledger = GkachTransaction.query.filter(
-        GkachTransaction.user_whatsapp == whatsapp,
-        GkachTransaction.transaction_type == LEDGER_TYPE,
-        GkachTransaction.description.like(f'%ref={ref}')).one()
+        ledger = GkachTransaction.query.filter(
+            GkachTransaction.user_whatsapp == whatsapp,
+            GkachTransaction.transaction_type == LEDGER_TYPE,
+            GkachTransaction.description.like(f'%ref={ref}')).one()
 
     txn = WifiSubscriptionTransaction(
         vendor_id=vendor.id, idempotency_key=key, amount_gkach=price,
-        status='COMPLETED', ledger_transaction_id=ledger.transaction_id)
+        status='COMPLETED', ledger_transaction_id=ledger.transaction_id if ledger else None)
     db.session.add(txn)
     db.session.flush()
     sub = WifiSubscription(vendor_id=vendor.id, period_start=start, period_end=end,
                            amount_gkach=price, transaction_id=txn.id)
     db.session.add(sub)
     audit('subscription.renewed', vendor.id, actor_user_id,
-          f'{price} GKach until {end.isoformat()} ledger={ledger.transaction_id}', ip)
+          f'{price} GKach until {end.isoformat()} '
+          f'ledger={ledger.transaction_id if ledger else "free"}', ip)
     try:
         db.session.commit()          # debit + ledger + txn + subscription, atomically
     except IntegrityError:
@@ -219,12 +224,14 @@ def send_trial_warnings(now=None):
     due = WifiTrial.query.filter(WifiTrial.warned_at.is_(None),
                                  WifiTrial.expires_at > now,
                                  WifiTrial.expires_at <= horizon).all()
+    price = get_policy('subscription_price_gkach')
+    period_days = get_policy('subscription_period_days')
     for trial in due:
         vendor = db.session.get(WifiVendor, trial.vendor_id)
         trial.warned_at = now
         _notify(vendor, 'Votre essai UWZ se termine bientôt',
                 f'Fin de l’essai le {trial.expires_at:%d/%m/%Y %H:%M}. '
-                'Abonnez-vous (1000 GKach/mois) pour continuer à vendre.')
+                f'Abonnez-vous ({price} GKach / {period_days} jours) pour continuer à vendre.')
     db.session.commit()
     return len(due)
 

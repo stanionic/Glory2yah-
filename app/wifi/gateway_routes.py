@@ -12,7 +12,9 @@ csrf.exempt(gateway_bp)
 @gateway_bp.post('/enroll')
 @limiter.limit('60 per minute')
 def enroll():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error='JSON object required'), 400
     try:
         cloud_pub = cloud_public_key_b64()
         gw, vendor = gs.enroll_gateway(data.get('token'), data.get('public_key'),
@@ -68,7 +70,9 @@ def routers():
 @gs.gateway_signed
 def sync_policy():
     from app.wifi import voucher_service as vsv
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error='JSON object required'), 400
     cursor = data.get('cursor', 0)
     if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
         return jsonify(error='cursor must be a non-negative integer'), 400

@@ -193,55 +193,58 @@ class AdService:
         if cached_ad:
             return cached_ad
         
-        # Query database
-        ad = Ad.query.filter_by(ad_id=ad_id).first()
+        # Query database (soft-deleted ads are hidden from the storefront)
+        query = Ad.query.filter(Ad.deleted_at.is_(None), Ad.ad_id == ad_id)
+        ad = query.first()
         if not ad:
             raise ValidationError("Piblisite pa jwenn")
-        
-        ad_data = ad.to_dict()
-        
+
+        ad_data = AdService._repair_ad_dict_images(ad.to_dict())
+
         # Cache for 10 minutes
         redis_service.cache_set(cache_key, ad_data, timeout=600)
-        
+
         return ad_data
-    
+
     @staticmethod
     def get_approved_ads(page=1, per_page=20):
         """Get approved ads with pagination"""
         redis_service = RedisService(redis_client)
-        
+
         # Try cache for first page
         if page == 1:
             cached_ads = redis_service.get_approved_ads()
             if cached_ads:
-                return cached_ads[:per_page]
-        
+                return [AdService._repair_ad_dict_images(a) for a in cached_ads[:per_page]]
+
         # Query database
-        pagination = Ad.query.filter_by(
-            admin_status='approved'
+        pagination = Ad.query.filter(
+            Ad.admin_status == 'approved',
+            Ad.deleted_at.is_(None),
         ).order_by(
             Ad.created_at.desc()
         ).paginate(page=page, per_page=per_page, error_out=False)
-        
-        ads_data = [ad.to_dict() for ad in pagination.items]
-        
+
+        ads_data = [AdService._repair_ad_dict_images(ad.to_dict()) for ad in pagination.items]
+
         # Cache first page
         if page == 1:
             redis_service.set_approved_ads(ads_data, timeout=600)
-        
+
         return ads_data
-    
+
     @staticmethod
     def get_user_ads(whatsapp, page=1, per_page=20):
         """Get user's ads"""
         whatsapp = validate_whatsapp(whatsapp)
-        
-        pagination = Ad.query.filter_by(
-            user_whatsapp=whatsapp
+
+        pagination = Ad.query.filter(
+            Ad.user_whatsapp == whatsapp,
+            Ad.deleted_at.is_(None),
         ).order_by(
             Ad.created_at.desc()
         ).paginate(page=page, per_page=per_page, error_out=False)
-        
+
         return [ad.to_dict() for ad in pagination.items]
     
     @staticmethod
@@ -271,12 +274,13 @@ class AdService:
         ad.admin_status = 'rejected'
         db.session.commit()
         
-        # Invalidate cache
+        # Invalidate cache (a rejected ad must disappear from the approved list too)
         redis_service = RedisService(redis_client)
+        redis_service.invalidate_approved_ads()
         redis_service.cache_delete(f"ad:{ad_id}")
-        
+
         return ad
-    
+
     @staticmethod
     def update_ad(ad_id, user_whatsapp, title=None, description=None, 
                  price_gkach=None, images=None, video=None, quantity=None):
@@ -370,12 +374,21 @@ class AdService:
     
     @staticmethod
     def search_ads(query, page=1, per_page=20):
-        """Search ads by title or description"""
+        """Search approved, non-deleted ads by title or description.
+
+        Accent-insensitive: in Creole/French people type "velo" for "Vélo",
+        so when the raw SQL LIKE finds nothing we compare Unicode-normalized
+        text in Python (SQLite's LIKE/lower() does not fold accents).
+        """
+        import unicodedata
         if not query or len(query) < 2:
             raise ValidationError("Rechèch dwe gen omwen 2 karaktè")
-        
-        pagination = Ad.query.filter(
+
+        base = Ad.query.filter(
             Ad.admin_status == 'approved',
+            Ad.deleted_at.is_(None),
+        )
+        pagination = base.filter(
             db.or_(
                 Ad.title.ilike(f'%{query}%'),
                 Ad.description.ilike(f'%{query}%')
@@ -383,8 +396,23 @@ class AdService:
         ).order_by(
             Ad.created_at.desc()
         ).paginate(page=page, per_page=per_page, error_out=False)
-        
-        return [AdService._repair_ad_dict_images(ad.to_dict()) for ad in pagination.items]
+
+        items = pagination.items
+        if not items:
+            def _fold(text):
+                text = unicodedata.normalize('NFKD', text or '')
+                return ''.join(c for c in text if not unicodedata.combining(c)).casefold()
+
+            needle = _fold(query)
+            if needle:
+                matches = []
+                for ad in base.order_by(Ad.created_at.desc()).all():
+                    if needle in _fold(ad.title) or needle in _fold(ad.description):
+                        matches.append(ad)
+                start = max(page - 1, 0) * per_page
+                items = matches[start:start + per_page]
+
+        return [AdService._repair_ad_dict_images(ad.to_dict()) for ad in items]
     
     @staticmethod
     def get_stats():

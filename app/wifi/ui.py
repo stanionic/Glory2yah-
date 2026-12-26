@@ -83,6 +83,8 @@ def _vendor_context(user, vendor):
         'next_billing': until, 'trial': vs.trial_status(vendor),
         'balance': GkachService.get_balance(user.whatsapp),
         'price': get_policy('subscription_price_gkach'),
+        'period_days': get_policy('subscription_period_days'),
+        'renewal_window_days': get_policy('renewal_window_days'),
         'gateways': [{'id': g.id, 'name': g.name, 'uid': g.gateway_uid,
                       'status': gateway_status(g, now), 'seen': ago(g.last_seen_at, now)}
                      for g in gateways],
@@ -108,7 +110,9 @@ def _admin_context():
 
 def build_zone_context(user):
     ctx = {'authenticated': bool(user), 'vendor': None, 'purchases': [], 'admin': None,
-           'trial_days': get_policy('trial_days'), 'price': get_policy('subscription_price_gkach')}
+           'trial_days': get_policy('trial_days'), 'price': get_policy('subscription_price_gkach'),
+           'period_days': get_policy('subscription_period_days'),
+           'renewal_window_days': get_policy('renewal_window_days')}
     if not user:
         return ctx
     vendor = WifiVendor.query.filter_by(user_id=user.id).first()
@@ -169,7 +173,7 @@ def _package_form():
         'up_kbps': _int('up_kbps', 64, 1_000_000, required=False),
         'max_devices': _int('max_devices', 1, 10),
         'voucher_valid_days': _int('voucher_valid_days', 1, 365),
-        'is_active': request.form.get('is_active', 'on') == 'on',
+        'is_active': request.form.get('is_active') == 'on',
     }
 
 

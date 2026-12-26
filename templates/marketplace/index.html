@@ -57,6 +57,9 @@
             {% set p_media_type = product.media_type if product is mapping else product.get('media_type','images') %}
             {% set p_video_url = (product.video_url if product is mapping else product.get('video_url')) or (('/static/uploads/' ~ (product.video if product is mapping else product.get('video',''))) if ((product is not mapping and product.video) or (product is mapping and product.get('video'))) else None) %}
             {% set p_desc = product.description if product is mapping else product.get('description','') %}
+            {% set p_type = product.get('ad_type','sell') if product is mapping else (product.ad_type or 'sell') %}
+            {% set p_qty = product.get('quantity') if product is mapping else product.quantity %}
+            {% set p_in_stock = (p_type == 'sell') and (p_qty is none or p_qty > 0) %}
             {# --- Mache URL embed autoplay CASE A: explicit media_type='url' --- #}
             {% set p_embed_url = (p_desc|get_embed_url) if (p_media_type == 'url' and p_desc) else None %}
             {# --- Mache URL embed CASE B (screenshot 2026-08-07 fix): Post Teks no image
@@ -149,9 +152,13 @@
                                 <span class="price-amount price-free">Gratis</span>
                                 {% endif %}
                             </div>
-                            <button class="cart-btn-sm" onclick="quickAddToCart(event, '{{ p_id }}')">
+                            {% if p_in_stock %}
+                            <button type="button" class="cart-btn-sm" onclick="quickAddToCart(event, '{{ p_id }}')" aria-label="Ajoute nan panyen">
                                 <span>🛒</span>
                             </button>
+                            {% elif p_type == 'sell' %}
+                            <span class="sold-out-badge" title="Fini nan stòk">Fini</span>
+                            {% endif %}
                         </div>
                     </div>
                 </a>
@@ -266,11 +273,25 @@
 }
 
 .product-card {
+    position: relative;
     background: white;
     border-radius: 12px;
     overflow: hidden;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     transition: all 0.3s ease;
+}
+
+.product-info {
+    position: relative;
+}
+
+.sold-out-badge {
+    font-size: 11px;
+    font-weight: 700;
+    color: #b91c1c;
+    background: #fee2e2;
+    border-radius: 8px;
+    padding: 4px 8px;
 }
 
 .product-card:hover {
@@ -605,10 +626,14 @@ function quickAddToCart(e, productId) {
         },
         body: 'quantity=1'
     })
-    .then(r => r.json())
-    .then(d => {
-        if (d.success !== false) {
-            btn.innerHTML = '<span>✅</span>';
+    .then(async r => {
+        let d = {};
+        try { d = await r.json(); } catch (_) { d = {}; }
+        return { ok: r.ok, status: r.status, d: d };
+    })
+    .then(({ ok, status, d }) => {
+        if (ok && d.success !== false) {
+            btn.innerHTML = d.queued ? '<span>📥</span>' : '<span>✅</span>';
             
             // Update cart badge
             const badge = document.querySelector('.g2y-badge');
@@ -616,17 +641,44 @@ function quickAddToCart(e, productId) {
                 const count = parseInt(badge.textContent || 0);
                 badge.textContent = count + 1;
             }
+            if (d.queued && typeof window.showToast === 'function') {
+                window.showToast(d.message || 'Sove offline — ap voye lè entènèt retounen.', 'info');
+            }
             
             setTimeout(() => {
                 btn.innerHTML = originalContent;
                 btn.disabled = false;
             }, 1000);
+        } else if (status === 401 || d.login_redirect) {
+            // Session really expired → login.
+            window.location = d.login_redirect || '/auth/login';
         } else {
-            window.location = '/auth/login';
+            // Business error (own product, out of stock, validation…): stay on
+            // the page and tell the user what happened instead of redirecting.
+            const msg = d.message || d.error || 'Pa t ka ajoute nan panyen an.';
+            btn.innerHTML = '<span>⚠️</span>';
+            btn.disabled = false;
+            let toast = document.getElementById('macheCartErr');
+            if (!toast) {
+                toast = document.createElement('div');
+                toast.id = 'macheCartErr';
+                toast.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:99999;background:#b91c1c;color:#fff;padding:10px 16px;border-radius:10px;font-weight:700;max-width:90vw;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.3)';
+                document.body.appendChild(toast);
+            }
+            toast.textContent = msg;
+            toast.style.display = 'block';
+            clearTimeout(window.__macheCartErrT);
+            window.__macheCartErrT = setTimeout(() => { toast.style.display = 'none'; }, 4500);
+            setTimeout(() => { btn.innerHTML = originalContent; }, 1200);
         }
     })
     .catch(() => {
-        window.location = '/auth/login';
+        btn.innerHTML = originalContent;
+        btn.disabled = false;
+        const msg = navigator.onLine === false
+            ? 'Ou offline — pa t ka ajoute nan panyen an.'
+            : 'Erè rezo — eseye ankò.';
+        if (typeof window.showToast === 'function') window.showToast(msg, 'error');
     });
 }
 
@@ -649,115 +701,213 @@ function loadMoreProducts() {
     fetch(`/mache/api/products?page=${currentPage}&category=${currentCategory}&sort=${currentSort}`)
     .then(r => r.json())
     .then(data => {
-        if (!data.products || data.products.length === 0) {
+        const grid = document.getElementById('productsGrid');
+        const products = Array.isArray(data.products) ? data.products : [];
+        if (products.length === 0) {
             hasMore = false;
             trigger.innerHTML = '<p style="color:#999">🎉 Ou wè tout pwodui yo!</p>';
+            isLoading = false;
             return;
         }
         
-        const grid = document.getElementById('productsGrid');
-        data.products.forEach(product => {
+        products.forEach(product => {
             const card = buildProductCard(product);
-            grid.insertBefore(card, trigger);
+            // `trigger` is a sibling of the grid, not a child: insertBefore()
+            // threw NotFoundError and froze infinite scroll on page 2+.
+            grid.appendChild(card);
         });
         
+        hasMore = data.has_more !== undefined ? !!data.has_more : (products.length >= 20);
+        if (!hasMore) {
+            observer.unobserve(trigger);
+            trigger.innerHTML = '<p style="color:#999">🎉 Ou wè tout pwodui yo!</p>';
+        }
         isLoading = false;
     })
     .catch(() => {
         isLoading = false;
-        trigger.innerHTML = '<p style="color:#ff6b6b">❌ Erè chajman</p>';
+        trigger.innerHTML = '<p style="color:#ff6b6b">❌ Erè chajman — klike pou eseye ankò</p>';
+        trigger.onclick = () => { trigger.onclick = null; currentPage--; isLoading = false; loadMoreProducts(); };
     });
 }
 
 function buildProductCard(p) {
+    // Built with DOM APIs + textContent: title, ad_id, image names and prices
+    // come from user-controlled ads and must never be interpolated into innerHTML.
     const div = document.createElement('div');
     div.className = 'product-card';
-    div.dataset.productId = p.ad_id;
-    
-    const videoUrl = p.video_url || (p.video ? `/static/uploads/${p.video}` : null);
-    const hasImgs = p.images && Array.isArray(p.images) && p.images.length > 0
-        && p.images.some(s => s && String(s).trim() !== '');
-    let mediaHtml = '';
+    div.dataset.productId = p.ad_id || '';
 
-    // CASE A: explicit media_type url
+    const link = document.createElement('a');
+    link.href = '/ad/' + encodeURIComponent(p.ad_id || '');
+    link.className = 'product-link';
+
+    const imageWrap = document.createElement('div');
+    imageWrap.className = 'product-image';
+
+    const videoUrl = p.video_url || (p.video ? '/static/uploads/' + encodeURI(String(p.video)) : null);
+    const rawImages = Array.isArray(p.images) ? p.images : [];
+    const hasImgs = rawImages.some(s => s && String(s).trim() !== '');
+
+    const ALLOWED_EMBEDS = [
+        'https://www.youtube-nocookie.com/embed/',
+        'https://www.youtube.com/embed/',
+        'https://player.vimeo.com/video/',
+        'https://www.tiktok.com/embed/'
+    ];
+    function safeEmbed(u) {
+        if (typeof u !== 'string') return null;
+        return ALLOWED_EMBEDS.some(pre => u.indexOf(pre) === 0) ? u : null;
+    }
+    function detectEmbed(text) {
+        if (!text) return null;
+        if (window.__getEmbedUrl) {
+            try {
+                const u = safeEmbed(window.__getEmbedUrl(text));
+                if (u) return u;
+            } catch (_) {}
+        }
+        const s = String(text).trim();
+        const yt = s.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*?&)?v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/|m\.youtube\.com\/(?:watch\?(?:.*?&)?v=|shorts\/))([A-Za-z0-9_-]{11})/);
+        if (yt) return `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&mute=1&playsinline=1&rel=0&enablejsapi=1&modestbranding=1&loop=1&playlist=${encodeURIComponent(yt[1])}&hl=ht`;
+        const vm = s.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+        if (vm) return `https://player.vimeo.com/video/${vm[1]}?autoplay=1&muted=1&playsinline=1&loop=1&title=0&byline=0&portrait=0&transparent=0`;
+        const tt = s.match(/tiktok\.com\/(?:@[\w.]+\/video|v)\/([0-9A-Za-z]{8,25})/) || s.match(/vm\.tiktok\.com\/([A-Za-z0-9]{3,16})/);
+        if (tt) return `https://www.tiktok.com/embed/v2/${tt[1]}?autoplay=1&muted=true&playsinline=1&loop=1&controls=1&enablejsapi=1`;
+        return null;
+    }
+
     let embedUrl = null;
     if (p.media_type === 'url' && p.description) {
-        embedUrl = window.__getEmbedUrl ? window.__getEmbedUrl(p.description) : null;
-        if (!embedUrl) {
-            // fallback inline regex matchers (matches index.html getEmbedUrl)
-            const s = String(p.description).trim();
-            const yt = s.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*?&)?v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/|m\.youtube\.com\/(?:watch\?(?:.*?&)?v=|shorts\/))([A-Za-z0-9_-]{11})/);
-            if (yt) embedUrl = `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&mute=1&playsinline=1&rel=0&enablejsapi=1&modestbranding=1&loop=1&playlist=${encodeURIComponent(yt[1])}&hl=ht`;
-            else {
-                const vm = s.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-                if (vm) embedUrl = `https://player.vimeo.com/video/${vm[1]}?autoplay=1&muted=1&playsinline=1&loop=1&title=0&byline=0&portrait=0&transparent=0`;
-            }
-        }
+        embedUrl = safeEmbed(detectEmbed(p.description));
     }
-    // CASE B (screenshot 2026-08-07 fix): post teks media_type=images no uploads description=YT URL
     if (!embedUrl && (!p.media_type || p.media_type === 'images') && !hasImgs && p.description) {
-        const s = String(p.description).trim();
-        const yt = s.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*?&)?v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/|m\.youtube\.com\/(?:watch\?(?:.*?&)?v=|shorts\/))([A-Za-z0-9_-]{11})/);
-        if (yt) embedUrl = `https://www.youtube-nocookie.com/embed/${yt[1]}?autoplay=1&mute=1&playsinline=1&rel=0&enablejsapi=1&modestbranding=1&loop=1&playlist=${encodeURIComponent(yt[1])}&hl=ht`;
-        else {
-            const vm = s.match(/vimeo\.com\/(?:video\/)?(\d+)/);
-            if (vm) embedUrl = `https://player.vimeo.com/video/${vm[1]}?autoplay=1&muted=1&playsinline=1&loop=1&title=0&byline=0&portrait=0&transparent=0`;
-            else {
-                const tt = s.match(/tiktok\.com\/(?:@[\w.]+\/video|v)\/([0-9A-Za-z]{8,25})/) || s.match(/vm\.tiktok\.com\/([A-Za-z0-9]{3,16})/);
-                if (tt) embedUrl = `https://www.tiktok.com/embed/v2/${tt[1]}?autoplay=1&muted=true&playsinline=1&loop=1&controls=1&enablejsapi=1`;
-            }
-        }
+        embedUrl = safeEmbed(detectEmbed(p.description));
     }
 
     if (embedUrl) {
-        mediaHtml = `<div style="width:100%;height:100%;position:relative;background:#000;overflow:hidden;">
-            <iframe data-autoplay-src="${embedUrl}" src=""
-                style="width:100%; height:100%; border:none; background:#000; display:block;"
-                allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"
-                allow="autoplay; fullscreen; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; web-share; accelerometer; gyroscope; display-capture"
-                data-marketplace-embed="1" crossorigin="anonymous"></iframe>
-            <span style="position:absolute; top:8px; left:8px; z-index:2; background:rgba(245,158,11,0.95); color:#fff; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">▶ URL</span>
-        </div>`;
-    } else if (p.media_type === 'video' && videoUrl) {
-        mediaHtml = `<video src="${videoUrl}" style="width:100%; height:100%; object-fit: cover; background:#000;" muted playsinline loop preload="metadata" poster="" data-marketplace-video="1"></video>`;
+        const holder = document.createElement('div');
+        holder.style.cssText = 'width:100%;height:100%;position:relative;background:#000;overflow:hidden;';
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('data-autoplay-src', embedUrl);
+        iframe.src = '';
+        iframe.style.cssText = 'width:100%;height:100%;border:none;background:#000;display:block;';
+        iframe.allowFullscreen = true;
+        iframe.loading = 'lazy';
+        iframe.referrerPolicy = 'no-referrer-when-downgrade';
+        iframe.setAttribute('allow', 'autoplay; fullscreen; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; web-share; accelerometer; gyroscope; display-capture');
+        iframe.setAttribute('data-marketplace-embed', '1');
+        iframe.setAttribute('crossorigin', 'anonymous');
+        const badge = document.createElement('span');
+        badge.style.cssText = 'position:absolute;top:8px;left:8px;z-index:2;background:rgba(245,158,11,0.95);color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:999px;';
+        badge.textContent = '▶ URL';
+        holder.appendChild(iframe);
+        holder.appendChild(badge);
+        imageWrap.appendChild(holder);
+    } else if (p.media_type === 'video' && videoUrl && /^(\/|https?:\/\/)/i.test(videoUrl)) {
+        const video = document.createElement('video');
+        video.src = videoUrl;
+        video.style.cssText = 'width:100%;height:100%;object-fit:cover;background:#000;';
+        video.muted = true;
+        video.playsInline = true;
+        video.loop = true;
+        video.preload = 'metadata';
+        video.setAttribute('data-marketplace-video', '1');
+        imageWrap.appendChild(video);
     } else if (hasImgs) {
-        const first = p.images.find(s => s && String(s).trim() !== '');
-        mediaHtml = `<img src="/static/uploads/${first}" alt="${p.title}" loading="lazy">`;
+        const first = rawImages.find(s => s && String(s).trim() !== '');
+        const img = document.createElement('img');
+        img.src = '/static/uploads/' + encodeURI(String(first));
+        img.alt = String(p.title == null ? '' : p.title);
+        img.loading = 'lazy';
+        imageWrap.appendChild(img);
     } else {
-        mediaHtml = '<div class="product-placeholder">📦</div>';
+        const ph = document.createElement('div');
+        ph.className = 'product-placeholder';
+        ph.textContent = '📦';
+        imageWrap.appendChild(ph);
     }
-    
-    // Check if current user is owner (we need to get current user's whatsapp from somewhere - let's assume we have it in a global variable or check via DOM)
-    const isOwner = false; // We'll handle this in the template for now, since dynamic data doesn't have current user info
-    
-    div.innerHTML = `
-        <a href="/ad/${p.ad_id}" class="product-link">
-            <div class="product-image">
-                ${mediaHtml}
-                <div class="product-actions">
-                    <button class="action-icon-btn like-btn" onclick="quickLike(event, '${p.ad_id}')" data-liked="false">
-                        <span>🤍</span>
-                    </button>
-                </div>
-            </div>
-            <div class="product-info">
-                <h3 class="product-title">${p.title.substring(0, 40)}${p.title.length > 40 ? '...' : ''}</h3>
-                <div class="product-stats">
-                    ${p.like_count > 0 ? `<span class="stat">❤️ ${p.like_count}</span>` : ''}
-                    ${p.view_count > 0 ? `<span class="stat">👁 ${p.view_count}</span>` : ''}
-                </div>
-                <div class="product-footer">
-                    <div class="product-price">
-                        ${p.price_gkach > 0 ? `<span class="price-amount">🪙 ${p.price_gkach}</span>` : '<span class="price-amount price-free">Gratis</span>'}
-                    </div>
-                    <button class="cart-btn-sm" onclick="quickAddToCart(event, '${p.ad_id}')">
-                        <span>🛒</span>
-                    </button>
-                </div>
-            </div>
-        </a>
-    `;
-    
+
+    const actions = document.createElement('div');
+    actions.className = 'product-actions';
+    const likeBtn = document.createElement('button');
+    likeBtn.type = 'button';
+    likeBtn.className = 'action-icon-btn like-btn';
+    likeBtn.dataset.liked = 'false';
+    const likeIcon = document.createElement('span');
+    likeIcon.textContent = '🤍';
+    likeBtn.appendChild(likeIcon);
+    likeBtn.addEventListener('click', (ev) => quickLike(ev, p.ad_id));
+    actions.appendChild(likeBtn);
+    imageWrap.appendChild(actions);
+
+    const info = document.createElement('div');
+    info.className = 'product-info';
+
+    const title = document.createElement('h3');
+    title.className = 'product-title';
+    const fullTitle = String(p.title == null ? '' : p.title);
+    title.textContent = fullTitle.length > 40 ? fullTitle.slice(0, 40) + '...' : fullTitle;
+
+    const stats = document.createElement('div');
+    stats.className = 'product-stats';
+    if (Number(p.like_count) > 0) {
+        const st = document.createElement('span');
+        st.className = 'stat';
+        st.textContent = '❤️ ' + Number(p.like_count);
+        stats.appendChild(st);
+    }
+    if (Number(p.view_count) > 0) {
+        const st = document.createElement('span');
+        st.className = 'stat';
+        st.textContent = '👁 ' + Number(p.view_count);
+        stats.appendChild(st);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'product-footer';
+    const priceWrap = document.createElement('div');
+    priceWrap.className = 'product-price';
+    const price = Number(p.price_gkach) || 0;
+    const priceEl = document.createElement('span');
+    if (price > 0) {
+        priceEl.className = 'price-amount';
+        priceEl.textContent = '🪙 ' + price;
+    } else {
+        priceEl.className = 'price-amount price-free';
+        priceEl.textContent = 'Gratis';
+    }
+    priceWrap.appendChild(priceEl);
+    footer.appendChild(priceWrap);
+
+    // Only sell listings that still have stock can be added to the cart;
+    // publish (promotion) ads and sold-out items show no cart button.
+    const qty = p.quantity;
+    const inStock = p.ad_type === 'sell' && (qty === null || qty === undefined || Number(qty) > 0);
+    if (inStock) {
+        const cartBtn = document.createElement('button');
+        cartBtn.type = 'button';
+        cartBtn.className = 'cart-btn-sm';
+        cartBtn.setAttribute('aria-label', 'Ajoute nan panyen');
+        const icon = document.createElement('span');
+        icon.textContent = '🛒';
+        cartBtn.appendChild(icon);
+        cartBtn.addEventListener('click', (ev) => quickAddToCart(ev, p.ad_id));
+        footer.appendChild(cartBtn);
+    } else if (p.ad_type === 'sell') {
+        const out = document.createElement('span');
+        out.className = 'sold-out-badge';
+        out.title = 'Fini nan stòk';
+        out.textContent = 'Fini';
+        footer.appendChild(out);
+    }
+
+    info.appendChild(title);
+    info.appendChild(stats);
+    info.appendChild(footer);
+    link.appendChild(imageWrap);
+    link.appendChild(info);
+    div.appendChild(link);
     return div;
 }
 

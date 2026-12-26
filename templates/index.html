@@ -196,6 +196,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     {% set ad_images = ad.get_images_list() if not (ad is mapping) else ad.get('images', []) %}
                     {% set ad_whatsapp = ad.user_whatsapp if ad is mapping else ad.get('user_whatsapp','') %}
                     {% set ad_media_type = ad.media_type if ad is not mapping else ad.get('media_type','images') %}
+                    {% set ad_type = ad.get('ad_type','sell') if ad is mapping else (ad.ad_type or 'sell') %}
+                    {% set ad_qty = ad.get('quantity') if ad is mapping else ad.quantity %}
+                    {% set ad_in_stock = (ad_type == 'sell') and (ad_qty is none or ad_qty > 0) %}
                     
                     <div class="carousel-slide" data-slide="{{ loop.index0 }}">
                         <div class="carousel-card" style="position: relative;">
@@ -270,9 +273,13 @@ document.addEventListener('DOMContentLoaded', function() {
                                         <span class="price-icon">🪙</span>
                                         <span class="price-amount">{{ ad_price }}</span>
                                     </div>
+                                    {% if ad_in_stock %}
                                     <button class="carousel-buy-btn" onclick="buyProduct('{{ ad_id }}')">
                                         Achte
                                     </button>
+                                    {% elif ad_type == 'sell' %}
+                                    <span class="carousel-buy-btn" style="opacity:.55;cursor:not-allowed;pointer-events:none;">Fini</span>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>
@@ -2185,8 +2192,28 @@ async function sharePost(postId) {
     }
 }
 
-function buyProduct(adId) {
-    window.location.href = `/cart/add/${adId}`;
+async function buyProduct(adId) {
+    // POST only: adding to the cart is a state change, never a GET navigation.
+    try {
+        const r = await fetch('/cart/add/' + encodeURIComponent(adId), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': getCsrfToken()
+            },
+            body: 'quantity=1'
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.success !== false) {
+            window.location.href = {{ url_for('cart.index') | tojson }};
+        } else {
+            showToast(j.message || j.error || 'Pa t ka ajoute nan panyen.');
+        }
+    } catch (e) {
+        showToast('Erè rezo pandan ajoute nan panyen.');
+    }
 }
 
 function showToast(message) {

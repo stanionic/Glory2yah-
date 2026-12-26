@@ -18,72 +18,14 @@ from flask import request as flask_req
 main_bp = Blueprint('main', __name__)
 
 
-# #region debug-point H:main-index-entry (H1 H2 H3)
-import json as _dbg_json, os as _dbg_os, threading as _dbg_thr, time as _dbg_time
-_DBG_P = '.dbg/marketplace-approved-ads-empty-state.env'
-_DBG_U, _DBG_S = 'http://127.0.0.1:7777/event', 'marketplace-approved-ads-empty-state'
-try:
-    with open(_DBG_P) as _dbg_f:
-        _dbg_c = _dbg_f.read()
-        for _dbg_l in _dbg_c.split('\n'):
-            if _dbg_l.startswith('DEBUG_SERVER_URL='): _DBG_U = _dbg_l.split('=',1)[1].strip()
-            elif _dbg_l.startswith('DEBUG_SESSION_ID='): _DBG_S = _dbg_l.split('=',1)[1].strip()
-except Exception:
-    pass
-_DBG_LOCK = _dbg_thr.Lock()
-_DBG_NDJSON = '.dbg/trae-debug-log-marketplace-approved-ads-empty-state.ndjson'
-def _dbg_log(hypothesisId, msg, data=None, runId='post', location='main.py'):
-    try:
-        import urllib.request as _ur
-        payload = {'sessionId': _DBG_S, 'runId': runId, 'hypothesisId': hypothesisId,
-                   'location': location, 'msg': '[DEBUG] '+msg,
-                   'data': data or {}, 'ts': int(_dbg_time.time()*1000)}
-        body = _dbg_json.dumps(payload).encode()
-        try:
-            _ur.urlopen(_ur.Request(_DBG_U, data=body, headers={'Content-Type':'application/json'}), timeout=1).read()
-            return
-        except Exception:
-            pass
-        with _DBG_LOCK:
-            _dbg_os.makedirs('.dbg', exist_ok=True)
-            with open(_DBG_NDJSON, 'a', encoding='utf-8') as f:
-                f.write(_dbg_json.dumps(payload)+'\n')
-    except Exception:
-        pass
-# #endregion
+def _dbg_log(*_args, **_kwargs):
+    """Deprecated debug hook (no-op). Kept so legacy call sites stay harmless."""
+    return None
 
-# #region debug-point V:publish-video-not-loading (H1..H5)
-_DBG_P_V = '.dbg/publish-video-not-loading.env'
-_DBG_U_V, _DBG_S_V = 'http://127.0.0.1:7777/event', 'publish-video-not-loading'
-try:
-    with open(_DBG_P_V) as _dbg_fv:
-        _dbg_cv = _dbg_fv.read()
-        for _dbg_lv in _dbg_cv.split('\n'):
-            if _dbg_lv.startswith('DEBUG_SERVER_URL='): _DBG_U_V = _dbg_lv.split('=',1)[1].strip()
-            elif _dbg_lv.startswith('DEBUG_SESSION_ID='): _DBG_S_V = _dbg_lv.split('=',1)[1].strip()
-except Exception:
-    pass
-_DBG_LOCK_V = _dbg_thr.Lock()
-_DBG_NDJSON_V = '.dbg/trae-debug-log-publish-video-not-loading.ndjson'
-def _dbg_vlog(hypothesisId, msg, data=None, runId='pre', location='main.py'):
-    try:
-        import urllib.request as _urv
-        payload = {'sessionId': _DBG_S_V, 'runId': runId, 'hypothesisId': hypothesisId,
-                   'location': location, 'msg': '[DEBUG] '+msg,
-                   'data': data or {}, 'ts': int(_dbg_time.time()*1000)}
-        body_v = _dbg_json.dumps(payload).encode()
-        try:
-            _urv.urlopen(_urv.Request(_DBG_U_V, data=body_v, headers={'Content-Type':'application/json'}), timeout=1).read()
-            return
-        except Exception:
-            pass
-        with _DBG_LOCK_V:
-            _dbg_os.makedirs('.dbg', exist_ok=True)
-            with open(_DBG_NDJSON_V, 'a', encoding='utf-8') as fv:
-                fv.write(_dbg_json.dumps(payload)+'\n')
-    except Exception:
-        pass
-# #endregion
+
+def _dbg_vlog(*_args, **_kwargs):
+    """Deprecated debug hook (no-op)."""
+    return None
 
 
 @main_bp.route('/search', methods=['GET'])
@@ -93,18 +35,9 @@ def search():
         q = (request.args.get('q') or '').strip()
         category = (request.args.get('category') or '').strip()
         location = (request.args.get('location') or '').strip()
-        try:
-            return redirect(url_for('marketplace.index', q=q, category=category, location=location))
-        except Exception:
-            posts = []
-            if q:
-                from app.models.ad import Ad
-                like = f"%{q}%"
-                posts = Ad.query.filter(
-                    Ad.admin_status == 'approved',
-                    db.or_(Ad.title.ilike(like), Ad.description.ilike(like))
-                ).order_by(Ad.created_at.desc()).limit(50).all()
-            return render_template('index.html', posts=posts or [], marketplace_ads=[], current_user=current_user)
+        if q or category or location:
+            return redirect(url_for('marketplace.search', q=q, category=category, location=location))
+        return redirect(url_for('marketplace.index'))
     except Exception as e:
         current_app.logger.error(f"Search error: {e}")
         return redirect(url_for('main.index'))
@@ -1222,11 +1155,26 @@ def _ad_referral_context(ad_id):
 def view_ad(ad_id):
     """View individual ad details (public route)."""
     try:
-        # BUGFIX: increment views FIRST, then read the fresh dict so the page
-        # shows the updated count (previously the stale pre-increment count was
-        # rendered because get_ad() was called before increment_views()).
-        AdService.increment_views(ad_id)
+        # Read first so hidden (unapproved / deleted) ads are never counted or rendered.
         ad = AdService.get_ad(ad_id)
+        ad_status = ad.get('admin_status') if isinstance(ad, dict) else getattr(ad, 'admin_status', None)
+        ad_deleted = ad.get('deleted_at') if isinstance(ad, dict) else getattr(ad, 'deleted_at', None)
+        ad_owner_wa = ad.get('user_whatsapp') if isinstance(ad, dict) else getattr(ad, 'user_whatsapp', None)
+        viewer_wa = getattr(current_user, 'whatsapp', None) if current_user.is_authenticated else None
+        viewer_is_admin = bool(current_user.is_authenticated and getattr(current_user, 'is_admin', False))
+        viewer_is_owner = bool(viewer_wa and ad_owner_wa and str(viewer_wa) == str(ad_owner_wa))
+        if ad_deleted or (ad_status != 'approved' and not (viewer_is_admin or viewer_is_owner)):
+            flash('Piblisite sa a pa disponib.', 'error')
+            return redirect(url_for('marketplace.index'))
+
+        # BUGFIX: increment views, then reflect the fresh count on the page
+        # (get_ad() is cached, so bump the dict we just read as well).
+        AdService.increment_views(ad_id)
+        if isinstance(ad, dict):
+            try:
+                ad['view_count'] = int(ad.get('view_count') or 0) + 1
+            except (TypeError, ValueError):
+                pass
         # wa.me click-to-chat with the ad owner/seller (None for own ads or when
         # the ad has no usable number, so the template never shows a broken link).
         from app.services.notification_service import NotificationService

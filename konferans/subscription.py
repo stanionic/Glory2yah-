@@ -60,15 +60,11 @@ def state_for_user(user):
             'trial_end': None,
             'monthly_price': MONTHLY_PRICE_GKACH,
         }
+    # Pure read: derive the status without writing/committing on GET paths
+    # (rendering a page must not mutate the database).
     try:
         status = sub.compute_status(now)
-        # Persist the derived status so admin listings stay truthful without a
-        # scheduled job recomputing it.
-        if sub.status != status:
-            sub.status = status
-            db.session.commit()
     except Exception:
-        db.session.rollback()
         status = sub.status or KonferansSubscription.STATUS_EXPIRED
     return {
         'status': status,

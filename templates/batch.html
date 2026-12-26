@@ -67,7 +67,10 @@
                         <div class="ad-actions">
                             {% if ad.ad_type == 'sell' %}
                             <p><strong>Pri: {{ ad.price_gkach }} Gkach</strong></p>
-                            <a href="{{ url_for('cart.add', product_id=ad.ad_id) }}" class="btn btn-blue btn-icon" onclick="event.stopPropagation()"><i class="fas fa-shopping-cart"></i></a>
+                            <form method="POST" action="{{ url_for('cart.add', product_id=ad.ad_id) }}" style="display:inline;" onclick="event.stopPropagation()">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn btn-blue btn-icon" aria-label="Ajoute nan panyen"><i class="fas fa-shopping-cart"></i></button>
+                            </form>
                             <a href="{{ url_for('main.submit_ad') }}" class="btn btn-gold btn-icon">
                                 <i class="fas fa-bullhorn"></i>
                             </a>

@@ -686,28 +686,87 @@
             });
         }
 
+        // Media URLs are rendered from admin/room library data: only allow
+        // http(s) or same-origin /static/ paths, never javascript:/data:.
+        function safeFeaturedUrl(raw) {
+            if (typeof raw !== 'string') return '';
+            const s = raw.trim();
+            if (!s) return '';
+            if (s.charAt(0) === '/') {
+                if (s.charAt(1) === '/' || s.charAt(1) === '\\') return '';
+                return s.indexOf('/static/') === 0 ? s : '';
+            }
+            try {
+                const parsed = new URL(s, window.location.origin);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+            } catch (e) { /* malformed URL: drop it */ }
+            return '';
+        }
+
+        function makeEl(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined && text !== null) node.textContent = String(text);
+            return node;
+        }
+
         function setFeatured(mediaData) {
             if (!mediaData) return;
             const type = mediaData.type;
-            const url = mediaData.url;
-            const title = mediaData.title;
-            const description = mediaData.description;
-            const room = mediaData.room;
-            const created = mediaData.created;
-            const size = mediaData.size;
+            const url = safeFeaturedUrl(mediaData.url);
+            const title = mediaData.title == null ? '' : String(mediaData.title);
+            const description = mediaData.description == null ? '' : String(mediaData.description);
+            const room = mediaData.room == null ? '' : String(mediaData.room);
+            const created = mediaData.created == null ? '' : String(mediaData.created);
+            const size = mediaData.size == null ? '' : String(mediaData.size);
 
             if (splitMedia) {
-                let html = '';
-                if (type === 'video') {
-                    html = `<video controls preload="metadata" src="${url}">Videyo pa ka jwe nan navigatè ou a.</video>`;
+                // Build with DOM APIs + textContent: none of these fields may be
+                // interpreted as HTML (stored XSS through a crafted media item).
+                splitMedia.replaceChildren();
+                if (!url) {
+                    const fallback = makeEl('div', 'konf-split-doc-wrap');
+                    fallback.appendChild(makeEl('i', 'fas fa-ban'));
+                    fallback.appendChild(makeEl('h4', '', title));
+                    fallback.appendChild(makeEl('p', '', 'Medya sa a pa disponib.'));
+                    splitMedia.appendChild(fallback);
+                } else if (type === 'video') {
+                    const video = document.createElement('video');
+                    video.controls = true;
+                    video.preload = 'metadata';
+                    video.src = url;
+                    video.appendChild(document.createTextNode('Videyo pa ka jwe nan navigatè ou a.'));
+                    splitMedia.appendChild(video);
                 } else if (type === 'audio') {
-                    html = `<div class="konf-split-audio-wrap"><i class="fas fa-podcast"></i><audio controls src="${url}"></audio><span>${title}</span></div>`;
+                    const wrap = makeEl('div', 'konf-split-audio-wrap');
+                    wrap.appendChild(makeEl('i', 'fas fa-podcast'));
+                    const audio = document.createElement('audio');
+                    audio.controls = true;
+                    audio.src = url;
+                    wrap.appendChild(audio);
+                    wrap.appendChild(makeEl('span', '', title));
+                    splitMedia.appendChild(wrap);
                 } else if (type === 'image') {
-                    html = `<img src="${url}" alt="${title}" loading="lazy">`;
+                    const img = document.createElement('img');
+                    img.src = url;
+                    img.alt = title;
+                    img.loading = 'lazy';
+                    splitMedia.appendChild(img);
                 } else {
-                    html = `<div class="konf-split-doc-wrap"><i class="fas fa-file-alt"></i><h4>${title}</h4><p>${description}</p><a href="${url}" target="_blank" class="konf-btn konf-btn-primary" style="width:auto;text-decoration:none;margin-top:8px;"><i class="fas fa-download"></i> Louvri Dokiman</a></div>`;
+                    const wrap = makeEl('div', 'konf-split-doc-wrap');
+                    wrap.appendChild(makeEl('i', 'fas fa-file-alt'));
+                    wrap.appendChild(makeEl('h4', '', title));
+                    wrap.appendChild(makeEl('p', '', description));
+                    const link = makeEl('a', 'konf-btn konf-btn-primary');
+                    link.href = url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.style.cssText = 'width:auto;text-decoration:none;margin-top:8px;';
+                    link.appendChild(makeEl('i', 'fas fa-download'));
+                    link.appendChild(document.createTextNode(' Louvri Dokiman'));
+                    wrap.appendChild(link);
+                    splitMedia.appendChild(wrap);
                 }
-                splitMedia.innerHTML = html;
             }
             if (splitTitle) splitTitle.textContent = title;
             if (splitSubtitle) {
@@ -719,12 +778,14 @@
                 );
             }
             if (splitDescription) {
-                const prefix = room ? 'Patisipan:' : 'Pataje pa:';
-                splitDescription.innerHTML =
-                    `${prefix} <strong>${description}</strong>` +
-                    (created ? ` • Pibliye: ${created}` : '') +
-                    (size ? ` • Gwosè: ${size} MB` : '') +
-                    '<br><br>Medya sa a soti nan yon sesyon Konferans Glory2Yah. Ou ka gade l, ekoute l, oubyen telechaje l pou w itilize l apre. Tout medya konferans yo pwoteje e disponib pou patisipan yo sèlman ki gen aksè.';
+                splitDescription.replaceChildren();
+                splitDescription.appendChild(document.createTextNode(room ? 'Patisipan: ' : 'Pataje pa: '));
+                splitDescription.appendChild(makeEl('strong', '', description));
+                if (created) splitDescription.appendChild(document.createTextNode(' • Pibliye: ' + created));
+                if (size) splitDescription.appendChild(document.createTextNode(' • Gwosè: ' + size + ' MB'));
+                splitDescription.appendChild(document.createElement('br'));
+                splitDescription.appendChild(document.createElement('br'));
+                splitDescription.appendChild(document.createTextNode('Medya sa a soti nan yon sesyon Konferans Glory2Yah. Ou ka gade l, ekoute l, oubyen telechaje l pou w itilize l apre. Tout medya konferans yo pwoteje e disponib pou patisipan yo sèlman ki gen aksè.'));
             }
             if (splitThumbRow) {
                 splitThumbRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

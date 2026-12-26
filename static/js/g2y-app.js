@@ -228,11 +228,11 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 // ═══ NETWORK STATUS ═══
 window.addEventListener('online', () => {
-    showToast('✅ Koneksyon retabli');
+    if (typeof showToast === 'function') showToast('✅ Koneksyon retabli');
 });
 
 window.addEventListener('offline', () => {
-    showToast('⚠️ Pa gen koneksyon');
+    if (typeof showToast === 'function') showToast('⚠️ Pa gen koneksyon');
 });
 
 // ═══ PULL TO REFRESH (Mobile) ═══

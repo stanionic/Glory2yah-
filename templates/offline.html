@@ -117,23 +117,35 @@
         <h1>Pa gen Koneksyon</h1>
         <p>Glory2YahPub ap retounen otomatikman le koneksyon ou retabli.</p>
         <div class="offline-features">
-            <div class="offline-feature">
+            <a class="offline-feature" href="/mache" style="color:inherit;text-decoration:none">
                 <span>🛒</span>
-                <span>Marketplace ak tout pwodwi yo</span>
-            </div>
-            <div class="offline-feature">
-                <span>📱</span>
-                <span>Rezo sosyal ak piblikasyon ou yo</span>
-            </div>
-            <div class="offline-feature">
-                <span>🪙</span>
-                <span>Balans Gkach ou</span>
-            </div>
+                <span>Marketplace (Mache) — louvri paj ki sove a</span>
+            </a>
+            <a class="offline-feature" href="/konferans/" style="color:inherit;text-decoration:none">
+                <span>🎥</span>
+                <span>Konferans — lobby ak chanm ki sove yo</span>
+            </a>
+            <a class="offline-feature" href="/wifi/" style="color:inherit;text-decoration:none">
+                <span>📶</span>
+                <span>WiFi Zone — jesyon zòn WiFi</span>
+            </a>
+            <a class="offline-feature" href="/cart/" style="color:inherit;text-decoration:none">
+                <span>🧺</span>
+                <span>Panyen ou</span>
+            </a>
         </div>
         <button class="offline-retry-btn" onclick="window.location.reload()">
             🔄 Rekonekte
         </button>
     </div>
+    <script>
+    // Retounen otomatikman lè entènèt la retounen.
+    window.addEventListener('online', function () {
+        var b = document.querySelector('.offline-retry-btn');
+        if (b) b.textContent = '✅ Koneksyon retounen — ap rechaje…';
+        setTimeout(function () { window.location.reload(); }, 600);
+    });
+    </script>
 {% include 'components/_designer_contact.html' %}
 </body>
 </html>

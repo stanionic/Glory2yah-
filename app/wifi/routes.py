@@ -507,5 +507,16 @@ def buy_page():
         return _buy_headers(make_response(render_template_string(
             _BUY_PAGE, css=_BUY_CSS, error=str(e), pkg=pkg, gw=gw_uid, d=d, key=form.get('key'),
             balance=GkachService.get_balance(current_user.whatsapp)), e.status))
-    return _buy_headers(make_response(render_template_string(
-        _HANDOFF_PAGE, css=_BUY_CSS, action=gw.portal_url + '/ticket', ticket=p.ticket)))
+    # The browser posts the one-time ticket to the vendor's LAN gateway portal
+    # (a different origin). The global CSP only allows form-action 'self' and
+    # WhatsApp, so this page needs its own policy or the browser silently blocks
+    # the handoff after the customer has already paid.
+    from urllib.parse import urlsplit as _urlsplit
+    portal = _urlsplit(gw.portal_url)
+    portal_origin = f'{portal.scheme}://{portal.netloc}'
+    resp = make_response(render_template_string(
+        _HANDOFF_PAGE, css=_BUY_CSS, action=gw.portal_url + '/ticket', ticket=p.ticket))
+    resp.headers['Content-Security-Policy'] = (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        f"form-action 'self' {portal_origin}; base-uri 'none'; frame-ancestors 'none'")
+    return _buy_headers(resp)
