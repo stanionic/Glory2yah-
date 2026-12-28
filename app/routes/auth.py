@@ -1022,7 +1022,7 @@ def edit_ad(ad_id):
                 quantity=quantity
             )
             
-            flash('Piblisite modifye avèk siksè!', 'success')
+            flash('Piblisite modifye avèk siksè! Li pral tounen an revizyon admin anvan li parèt ankò.', 'success')
             return redirect(url_for('auth.my_ads'))
             
         except ValidationError as e:

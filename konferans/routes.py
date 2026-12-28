@@ -19,6 +19,7 @@ import string
 import urllib.parse
 from werkzeug.security import generate_password_hash, check_password_hash, safe_join
 from werkzeug.utils import secure_filename
+from sqlalchemy import or_
 from datetime import datetime, timedelta, timezone
 import secrets
 
@@ -2408,8 +2409,14 @@ def index():
     showcase_media = []
 
     try:
+        now_utc = datetime.utcnow()
         recordings = (
             KonferansRecording.query
+            .filter(
+                KonferansRecording.deleted_at.is_(None),
+                or_(KonferansRecording.expires_at.is_(None),
+                    KonferansRecording.expires_at >= now_utc),
+            )
             .order_by(KonferansRecording.created_at.desc())
             .limit(24)
             .all()
@@ -3442,7 +3449,11 @@ def upload_recording(room_id):
         recordings_dir = os.path.join('static', 'recordings')
         os.makedirs(recordings_dir, exist_ok=True)
 
-        filename = f"recording_{room_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext or '.webm'}"
+        safe_room = secure_filename(room_id)[:80] or 'room'
+        filename = (
+            f"recording_{safe_room}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+            f"_{secrets.token_hex(4)}{ext or '.webm'}"
+        )
         file_path = os.path.join(recordings_dir, filename)
         file.save(file_path)
 
@@ -4011,7 +4022,8 @@ def upload_media():
         # Save file
         media_dir = os.path.abspath(os.path.join(os.getcwd(), 'static', 'uploads', 'konferans'))
         os.makedirs(media_dir, exist_ok=True)
-        unique_name = f"{room_id}_{uuid.uuid4().hex[:12]}{ext}"
+        safe_room = secure_filename(room_id)[:80] or 'room'
+        unique_name = f"{safe_room}_{uuid.uuid4().hex[:12]}{ext}"
         file_path = os.path.join(media_dir, unique_name)
         file.save(file_path)
 

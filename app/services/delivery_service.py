@@ -205,8 +205,13 @@ class DeliveryService:
         ``Ad.quantity is None`` = legacy listing without a stock figure (unlimited)."""
         for ad_id, qty in DeliveryService._items_by_ad(delivery_id).items():
             ad = Ad.query.filter_by(ad_id=ad_id).first()
-            if ad is None:
+            if ad is None or getattr(ad, 'deleted_at', None) is not None:
                 raise ValidationError("Yon piblisite nan kòmand sa a pa egziste ankò")
+            # Never take a buyer's money for a listing that is no longer live
+            # (rejected / sent back to review / removed after negotiation began).
+            if ad.ad_type != 'sell' or ad.admin_status != 'approved' or (ad.price_gkach or 0) <= 0:
+                raise ValidationError(
+                    f'Piblisite "{ad.title}" pa disponib pou vant ankò. Kòmand lan pa ka konfime.')
             if ad.quantity is None:
                 continue
             n = Ad.query.filter(Ad.ad_id == ad_id, Ad.quantity >= qty).update(

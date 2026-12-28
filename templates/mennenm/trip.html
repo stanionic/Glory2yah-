@@ -177,10 +177,10 @@
         {% endif %}
 
         {# --- Cancel (both) --- #}
-        {% if (is_client or is_driver) and st in ('negotiating','accepted') %}
+        {% if (is_client or is_driver) and st in ('negotiating','accepted','paid','demo') %}
         <form method="POST" action="{{ url_for('mennem.trip_cancel', trip_id=trip.id) }}" style="flex:1 1 100%; margin-bottom:10px">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="mn-btn mn-btn-danger" style="width:100%"><i class="fas fa-ban"></i> Anile Vwayaj</button>
+            <button type="submit" class="mn-btn mn-btn-danger" style="width:100%"><i class="fas fa-ban"></i> Anile Vwayaj{% if st == 'paid' %} (→ rembousman){% endif %}</button>
         </form>
         {% endif %}
 

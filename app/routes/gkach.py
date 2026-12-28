@@ -97,7 +97,10 @@ def rewards_dashboard():
                 _sa_fn.count(AdRewardEvent.id),
                 _sa_fn.sum(AdRewardEvent.amount),
             )
-            .filter(AdRewardEvent.referrer_whatsapp == whatsapp)
+            .filter(
+                AdRewardEvent.referrer_whatsapp == whatsapp,
+                AdRewardEvent.status == 'paid',
+            )
             .group_by(AdRewardEvent.ad_id, AdRewardEvent.event_type)
             .all()
         )
@@ -117,8 +120,11 @@ def rewards_dashboard():
             .all()
         )
         for ad_id, amount in pending_rows:
-            if ad_id in ad_stats:
-                ad_stats[ad_id]['pending'] = int(amount or 0)
+            entry = ad_stats.setdefault(ad_id, {
+                'ad_id': ad_id, 'click': 0, 'share': 0, 'reshare': 0,
+                'purchase': 0, 'earned': 0, 'pending': 0,
+            })
+            entry['pending'] = int(amount or 0)
 
         ad_titles = {
             a.ad_id: a.title for a in Ad.query.filter(

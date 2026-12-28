@@ -288,31 +288,58 @@ class AdService:
         ad = Ad.query.filter_by(ad_id=ad_id, user_whatsapp=user_whatsapp).first()
         if not ad:
             raise ValidationError("Piblisite pa jwenn oswa ou pa gen dwa modifye li")
-        
-        if title is not None and len(title) >= 3:
-            ad.title = title
-        if description is not None and len(description) >= 10:
-            ad.description = description
+        if getattr(ad, 'deleted_at', None) is not None:
+            raise ValidationError("Piblisite pa jwenn oswa ou pa gen dwa modifye li")
+
+        changed = False
+        if title is not None:
+            title = (title or '').strip()
+            if len(title) < 3:
+                raise ValidationError("Tit dwe gen omwen 3 karaktè")
+            if len(title) > 200:
+                title = title[:200]
+            if title != (ad.title or ''):
+                ad.title = title
+                changed = True
+        if description is not None:
+            description = (description or '').strip()
+            if len(description) < 10:
+                raise ValidationError("Deskripsyon dwe gen omwen 10 karaktè")
+            if description != (ad.description or ''):
+                ad.description = description
+                changed = True
         if price_gkach is not None and ad.ad_type == 'sell':
             price_gkach = validate_amount(price_gkach, min_amount=1)
-            ad.price_gkach = price_gkach
+            if price_gkach != ad.price_gkach:
+                ad.price_gkach = price_gkach
+                changed = True
         if quantity is not None and ad.ad_type == 'sell':
             try:
                 q = int(quantity)
             except (ValueError, TypeError):
                 q = None
-            if q is not None and q >= 1:
+            if q is not None and q >= 1 and q != ad.quantity:
                 ad.quantity = q
-        if images is not None:
+                changed = True
+        if images is not None and images != ad.images:
             ad.images = images
-        if video is not None:
+            changed = True
+        if video is not None and video != ad.video:
             ad.video = video
-        
+            changed = True
+
+        # Moderation rule: an owner edit of a LIVE (approved) listing changes
+        # what buyers see, so it goes back to the admin review queue instead of
+        # staying published unreviewed (title/description/price/images could be
+        # swapped for scam content after approval). It disappears from Mache
+        # and cannot be checked out until an admin approves it again.
+        if changed and ad.admin_status == 'approved':
+            ad.admin_status = 'under_review'
+
         db.session.commit()
 
         # ── ADMIN APPROVAL TRAFFIC ───────────────────────────────────────────
-        # An edited ad keeps its previous admin_status, so re-approval is needed
-        # whenever the reviewer hasn't seen the new content yet. Alert the admin.
+        # Alert the admin that an edited ad needs (re-)approval.
         try:
             from app.services.admin_approval_alerts import alert_ad_edited
             alert_ad_edited(ad)

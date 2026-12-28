@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, current_app)
 from flask_login import login_required, current_user
-from sqlalchemy import or_ as _or, and_ as _and
+from sqlalchemy import or_ as _or, and_ as _and, func as _func
 
 from app import db, limiter
 from app.models.mennem_trip import MennemTrip
@@ -161,9 +161,13 @@ def _expire_stale_negotiations():
     """Auto-cancel negotiations left unanswered for >24h (P3)."""
     try:
         cutoff = datetime.utcnow() - timedelta(hours=MENNEM_NEGOTIATION_TTL_HOURS)
-        stale = MennemTrip.query.filter(
+        # Use the last activity timestamp, not creation: a negotiation where
+        # the client/driver replied an hour ago must not expire just because
+        # it was opened more than 24h ago.
+        last_activity = _func.coalesce(MennemTrip.updated_at, MennemTrip.created_at)
+        stale = MennemTrip.active().filter(
             MennemTrip.status == 'negotiating',
-            MennemTrip.created_at < cutoff,
+            last_activity < cutoff,
         ).all()
         for trip in stale:
             trip.status = 'cancelled'
@@ -256,6 +260,9 @@ def find():
         if not from_location or not to_location:
             flash('Tanpri antre depa ak destinasyon!', 'error')
             return redirect(url_for('mennem.index'))
+        if len(from_location) > 255 or len(to_location) > 255:
+            flash('Non kote yo twò long (maksimòm 255 karaktè).', 'error')
+            return redirect(url_for('mennem.index'))
 
         # Real registered drivers: verified + active only
         query = MennemDriver.active().filter(
@@ -313,6 +320,9 @@ def register_driver():
         if len(name) < 3:
             flash('Antre non konplè ou (omwen 3 karaktè).', 'error')
             return render_template('mennenm/register_driver.html', form=request.form)
+        if len(name) > 255:
+            flash('Non an twò long (maksimòm 255 karaktè).', 'error')
+            return render_template('mennenm/register_driver.html', form=request.form)
 
         try:
             whatsapp_clean = validate_whatsapp(phone)
@@ -323,21 +333,29 @@ def register_driver():
         if not address:
             flash('Antre adrès kote ou ye a.', 'error')
             return render_template('mennenm/register_driver.html', form=request.form)
+        if len(address) > 255:
+            flash('Adrès la twò long (maksimòm 255 karaktè).', 'error')
+            return render_template('mennenm/register_driver.html', form=request.form)
 
         if base_fare < 50:
             flash('Pri minimòm lan se 50 Gkach.', 'error')
             return render_template('mennenm/register_driver.html', form=request.form)
+        if base_fare > 1000000:
+            flash('Pri de baz la twò wo.', 'error')
+            return render_template('mennenm/register_driver.html', form=request.form)
+
+        # Check duplicate BEFORE saving the photo so a refused registration
+        # does not leave an orphan upload file behind.
+        existing = MennemDriver.active().filter_by(whatsapp=whatsapp_clean).first()
+        if existing is not None:
+            flash('Yon chofè ak nimewo WhatsApp sa a deja anrejistre.', 'warning')
+            return redirect(url_for('mennem.index'))
 
         try:
             photo_filename = _save_driver_photo(photo_file)
         except ValidationError as e:
             flash(str(e), 'error')
             return render_template('mennenm/register_driver.html', form=request.form)
-
-        existing = MennemDriver.query.filter_by(whatsapp=whatsapp_clean).first()
-        if existing is not None and existing.deleted_at is None:
-            flash('Yon chofè ak nimewo WhatsApp sa a deja anrejistre.', 'warning')
-            return redirect(url_for('mennem.index'))
 
         driver = MennemDriver(
             name=name,
@@ -383,15 +401,25 @@ def book(driver_id, from_loc, to_loc):
     The request is stored with status='negotiating' and the client's proposed
     price. NO Gkach is debited here. The driver can accept, counter or refuse.
     """
+    from_loc = (from_loc or '').strip()
+    to_loc = (to_loc or '').strip()
+    if not from_loc or not to_loc or len(from_loc) > 255 or len(to_loc) > 255:
+        flash('Kote depa/destinasyon an pa valid.', 'error')
+        return redirect(url_for('mennem.index'))
+
     driver = MennemDriver.get_by_id(driver_id)
-    if driver is None or not driver.is_verified or not driver.is_active:
+    if driver is None or driver.deleted_at is not None or not driver.is_verified or not driver.is_active:
         flash('Chofè sa a pa disponib ankò.', 'error')
-        return redirect(url_for('mennem.find'))
+        return redirect(url_for('mennem.index'))
 
     if request.method == 'POST':
         if not current_user.is_authenticated:
             flash('Ou dwe konekte pou voye yon demann chofè!', 'error')
             return redirect(url_for('auth.login', next=request.url))
+
+        if driver.whatsapp == current_user.whatsapp:
+            flash('Ou pa ka rezerve yon vwayaj ak pwòp chofè pa w.', 'error')
+            return redirect(url_for('mennem.index'))
 
         proposed = request.form.get('price') or driver.base_fare
         try:
@@ -476,6 +504,16 @@ def _abort_mennem_no_access():
     _abort(403)
 
 
+def _locked_trip(trip_id):
+    """Fetch a trip with a row lock so state transitions cannot race.
+
+    Two simultaneous POSTs (double-clicked Pay/Complete/Cancel, or two tabs)
+    used to read the same old status and both move real Gkach. Locking the row
+    makes the second request wait, then re-check the already-updated status.
+    """
+    return MennemTrip.query.filter_by(id=trip_id).with_for_update().first()
+
+
 def _trip_roles(trip):
     """Return (is_client, is_driver) booleans based on the logged-in user."""
     if not current_user.is_authenticated:
@@ -521,7 +559,7 @@ def trip(trip_id):
 @limiter.limit('10 per minute')
 def trip_propose(trip_id):
     """Client proposes a new price (or a first counter if status still open)."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -552,7 +590,7 @@ def trip_propose(trip_id):
 @limiter.limit('10 per minute')
 def trip_counter(trip_id):
     """Driver makes a counter-offer."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -583,7 +621,7 @@ def trip_counter(trip_id):
 @limiter.limit('10 per minute')
 def trip_accept(trip_id):
     """Accept the latest proposed/counter price -> status 'accepted'."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -625,7 +663,7 @@ def trip_accept(trip_id):
 @limiter.limit('5 per minute')
 def trip_pay(trip_id):
     """Client confirms & pays the agreed price (ONE debit, à la MACHE)."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -650,26 +688,29 @@ def trip_pay(trip_id):
                 f'DEMO: kliyan konfime {agreed} Gk (pa gen debi an demomòd).',
                 price=agreed,
             )
-            db.session.commit()
             if trip.driver:
                 trip.driver.trips_count = (trip.driver.trips_count or 0) + 1
-                db.session.commit()
+            db.session.commit()
             flash(f'✅ DEMO: akò konfime a {agreed} Gk. Pa gen Gkach debite (demo).', 'success')
         else:
+            # Charge the trip's passenger (even when an admin clicks pay) and
+            # write the Gkach ledger + trip status in ONE transaction.
+            passenger_wa = trip.passenger_whatsapp
             GkachService.deduct_balance(
-                current_user.whatsapp,
+                passenger_wa,
                 agreed,
                 f'Voyaj MENNEM M: {trip.from_location} → {trip.to_location}',
                 'mennem_payment',
+                _commit=False,
             )
             trip.status = 'paid'
             trip.add_history_event(
                 'system', f'Kliyan peye {agreed} Gk.', price=agreed,
             )
-            db.session.commit()
             if trip.driver:
                 trip.driver.trips_count = (trip.driver.trips_count or 0) + 1
-                db.session.commit()
+            db.session.commit()
+            GkachService._invalidate_balance_cache(passenger_wa)
             flash(f'💳 Peman {agreed} Gk konfime! Chofè a ap vin pran ou.', 'success')
     except ValidationError as e:
         db.session.rollback()
@@ -688,7 +729,7 @@ def trip_pay(trip_id):
 @mennem_bp.route('/trip/<int:trip_id>/cancel', methods=['POST'])
 @login_required
 def trip_cancel(trip_id):
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -702,25 +743,35 @@ def trip_cancel(trip_id):
 
     agreed = trip.accepted_price or trip.price_gkach
     try:
-        if trip.status == 'paid' and not MENNEM_DEMO_MODE and agreed:
-            # Real mode: the client already paid -> refund them.
+        # Status 'paid' means real Gkach were debited (regardless of the
+        # current MENNEM_DEMO_MODE env value, which may have changed since).
+        # Refund atomically with the status change so a double-click can never
+        # refund twice.
+        if trip.status == 'paid' and agreed:
             GkachService.add_balance(
                 trip.passenger_whatsapp,
                 agreed,
                 f'Remanbourseman voyaj MENNEM M anile: '
                 f'{trip.from_location} → {trip.to_location}',
                 'mennem_refund',
+                _commit=False,
             )
             trip.add_history_event(
                 'system', f'Remanbourseman {agreed} Gk voye bay kliyan an.',
                 price=agreed,
             )
+            if trip.driver and (trip.driver.trips_count or 0) > 0:
+                trip.driver.trips_count -= 1
             flash(f'↩️ Voyaj anile. {agreed} Gk remanbourse.', 'warning')
         else:
+            if trip.status == 'demo' and trip.driver and (trip.driver.trips_count or 0) > 0:
+                trip.driver.trips_count -= 1
             trip.add_history_event('system', 'Voyaj la anile.')
             flash('Voyaj la anile.', 'warning')
         trip.status = 'cancelled'
         db.session.commit()
+        if agreed and trip.passenger_whatsapp:
+            GkachService._invalidate_balance_cache(trip.passenger_whatsapp)
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f'MENNEM cancel error: {e}', exc_info=True)
@@ -732,7 +783,7 @@ def trip_cancel(trip_id):
 @login_required
 def trip_complete(trip_id):
     """Client marks the trip as completed (driver gets paid in real mode)."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -747,42 +798,62 @@ def trip_complete(trip_id):
     agreed = trip.accepted_price or trip.price_gkach
     was_paid = trip.status == 'paid'
     try:
-        if was_paid and not MENNEM_DEMO_MODE and agreed and trip.driver_phone:
-            # Real mode: release the fare to the driver, minus the platform
-            # commission (same 2% split as MACHE's process_purchase).
+        # Status 'paid' means the passenger really paid: release the fare to
+        # the driver minus the platform commission, all in ONE transaction.
+        if was_paid and agreed and trip.driver_phone:
+            driver_phone = trip.driver_phone
             commission = int(round(agreed * MENNEM_COMMISSION_RATE))
+            platform_phone = None
+            if commission > 0:
+                try:
+                    platform_phone = GkachService.get_platform_account()
+                except Exception as e:
+                    current_app.logger.warning(
+                        'MENNEM platform account unavailable (%s) — paying full fare to driver', e)
+                    platform_phone = None
+                if platform_phone == driver_phone:
+                    # Never "pay" commission back to the same driver account.
+                    platform_phone = None
+            if not platform_phone:
+                # Keep the money conserved: no valid platform account means
+                # the driver receives the full agreed fare, not less.
+                commission = 0
             payout = agreed - commission
             GkachService.add_balance(
-                trip.driver_phone,
+                driver_phone,
                 payout,
                 f'Peman voyaj MENNEM M konplete: '
                 f'{trip.from_location} → {trip.to_location}',
                 'mennem_payout',
+                _commit=False,
             )
             if commission > 0:
-                try:
-                    GkachService.add_balance(
-                        '+509PLATFORM',
-                        commission,
-                        f'Komisyon {int(MENNEM_COMMISSION_RATE * 100)}% voyaj '
-                        f'MENNEM M #{trip.id}',
-                        'commission',
-                    )
-                except Exception:
-                    pass  # platform account may not validate — never block payout
+                GkachService.add_balance(
+                    platform_phone,
+                    commission,
+                    f'Komisyon {int(MENNEM_COMMISSION_RATE * 100)}% voyaj '
+                    f'MENNEM M #{trip.id}',
+                    'commission',
+                    _commit=False,
+                )
             trip.add_history_event(
                 'system',
                 f'{payout} Gk vire bay chofè a (komisyon platfòm: '
                 f'{commission} Gk).',
                 price=payout,
             )
+            trip.status = 'completed'
+            db.session.commit()
+            GkachService._invalidate_balance_cache(driver_phone)
+            if commission > 0 and platform_phone:
+                GkachService._invalidate_balance_cache(platform_phone)
             flash(f'✅ Voyaj konplete — {payout} Gk vire bay chofè a. Mèsi!',
                   'success')
         else:
             trip.add_history_event('system', 'Voyaj la konplete.')
+            trip.status = 'completed'
+            db.session.commit()
             flash('✅ Voyaj konplete. Mèsi!', 'success')
-        trip.status = 'completed'
-        db.session.commit()
     except Exception as e:
         db.session.rollback()
         current_app.logger.error(f'MENNEM complete error: {e}', exc_info=True)
@@ -795,7 +866,7 @@ def trip_complete(trip_id):
 @limiter.limit('10 per minute')
 def trip_rate(trip_id):
     """Client rates the driver 1-5 after completion (updates driver's avg)."""
-    trip = MennemTrip.get_by_id(trip_id)
+    trip = _locked_trip(trip_id)
     if trip is None:
         flash('Voyaj sa pa jwenn.', 'error')
         return redirect(url_for('mennem.index'))
@@ -821,12 +892,15 @@ def trip_rate(trip_id):
     trip.add_history_event('client', f'Kliyan nòte chofè a {rating}/5 ⭐.', rating=rating)
     driver = trip.driver
     if driver is not None:
-        n = driver.trips_count or 0
-        old = driver.rating or 5.0
-        if n > 1:
-            driver.rating = round(((old * (n - 1)) + rating) / n, 2)
-        else:
-            driver.rating = float(rating)
+        # Average only the ratings actually given (a driver with many paid
+        # trips but one rating must show that rating, not a 5-star default
+        # diluted over trips_count).
+        ratings = []
+        for row in MennemTrip.query.filter_by(driver_id=driver.id).all():
+            value = row.client_rating()
+            if value is not None:
+                ratings.append(float(value))
+        driver.rating = round(sum(ratings) / len(ratings), 2) if ratings else float(rating)
     db.session.commit()
     flash(f'⭐ Mèsi! Nòt ou ({rating}/5) anrejistre.', 'success')
     return redirect(url_for('mennem.trip', trip_id=trip.id))

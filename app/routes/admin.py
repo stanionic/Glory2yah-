@@ -507,6 +507,7 @@ def rewards():
                 func.count(AdRewardEvent.id),
                 func.sum(AdRewardEvent.amount),
             )
+            .filter(AdRewardEvent.status == 'paid')
             .group_by(
                 AdRewardEvent.ad_id,
                 AdRewardEvent.referrer_whatsapp,
@@ -536,9 +537,12 @@ def rewards():
             .all()
         )
         for ad_id, ref, amount in pending_rows:
-            entry = ad_stats.get((ad_id, ref))
-            if entry:
-                entry['pending'] = int(amount or 0)
+            entry = ad_stats.setdefault((ad_id, ref), {
+                'ad_id': ad_id, 'referrer_whatsapp': ref,
+                'click': 0, 'share': 0, 'reshare': 0, 'purchase': 0,
+                'earned': 0, 'pending': 0,
+            })
+            entry['pending'] = int(amount or 0)
 
         ad_ids = {k[0] for k in ad_stats}
         ad_titles = {

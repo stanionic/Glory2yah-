@@ -172,6 +172,8 @@ def update_portal(vendor, data, actor_user_id=None):
     if 'free_package_id' in data:
         pid = data['free_package_id']
         if pid is not None:
+            if isinstance(pid, bool) or not isinstance(pid, int):
+                raise VoucherError('free_package_id must be an integer or null')
             pkg = WifiPackage.query.filter_by(id=pid, vendor_id=vendor.id).first()
             if pkg is None or not pkg.is_active or pkg.price_gkach != 0:
                 raise VoucherError('free_package_id must be one of your active packages with price 0')
@@ -196,6 +198,8 @@ def generate_vouchers(vendor, package, gateway, count, expires_in_days=None, lab
     valid_days = package.voucher_valid_days
     if expires_in_days is not None:
         valid_days = min(valid_days, _int(expires_in_days, 1, 365, 'expires_in_days'))
+    if label is not None and not isinstance(label, str):
+        raise VoucherError('label must be a string')
     label = (label or '')[:60] or None
     key = gateway_key(gateway)
     batch = 'b_' + secrets.token_hex(6)

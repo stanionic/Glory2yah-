@@ -221,6 +221,10 @@ def ad_share(ad_id):
     ad = Ad.query.filter_by(ad_id=ad_id).first()
     if not ad or getattr(ad, 'deleted_at', None) is not None:
         return jsonify({'success': False, 'error': 'Piblisite pa jwenn'}), 404
+    # Only a public/approved ad can earn share rewards: sharing a pending or
+    # rejected ad must not mint Gkach for the sharer or the link owner.
+    if getattr(ad, 'admin_status', None) != 'approved':
+        return jsonify({'success': False, 'error': 'Piblisite pa piblik'}), 400
 
     # Resolve the owner of the link the visitor arrived through (viral reward).
     source_whatsapp = None
@@ -230,7 +234,8 @@ def ad_share(ad_id):
             owner = db.session.get(User, int(source_id))
         except (TypeError, ValueError):
             owner = None
-        if owner and owner.whatsapp and owner.whatsapp != current_user.whatsapp:
+        if (owner and getattr(owner, 'is_active', False)
+                and owner.whatsapp and owner.whatsapp != current_user.whatsapp):
             source_whatsapp = owner.whatsapp
 
     result = {'own_rewarded': False, 'reshare_rewarded': False, 'amount': 0}

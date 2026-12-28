@@ -36,10 +36,12 @@ def add(product_id):
 
         CartService.add_to_cart(current_user.id, product_id, quantity)
         
-        # Check if it's an AJAX request
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.headers.get('Content-Type') == 'application/x-www-form-urlencoded':
+        # AJAX callers ask for JSON explicitly; a plain HTML form POST must get
+        # the normal redirect + flash (form posts are also urlencoded, so the
+        # Content-Type alone cannot tell them apart).
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return jsonify({'success': True})
-            
+
         flash('Atik ajoute nan panier!', 'success')
         return redirect(url_for('cart.index'))
     except ValidationError as e:

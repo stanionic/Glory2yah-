@@ -177,9 +177,17 @@ def purchase_package(buyer, gateway_uid, package_id, device_tag, idempotency_key
         db.session.rollback()                        # debit rolled back with it
         again = WifiPurchase.query.filter_by(buyer_user_id=buyer.id,
                                              idempotency_key=idempotency_key).first()
-        if again is not None:
-            return again, True
-        raise PurchaseError('Could not complete the purchase, please retry', 409)
+        if again is None:
+            raise PurchaseError('Could not complete the purchase, please retry', 409)
+        if (again.gateway_id, again.package_id, again.device_tag) != (
+                gw.id, pkg.id, device_tag):
+            raise PurchaseError('Idempotency key already used for a different purchase', 409)
+        if again.status != PURCHASE_HELD:
+            raise PurchaseError(
+                f'This purchase is already {again.status.lower()}; start a new purchase', 409)
+        if again.ticket_expires_at <= utcnow():
+            raise PurchaseError('This purchase ticket has expired; start a new purchase', 409)
+        return again, True
     GkachService._invalidate_balance_cache(buyer.whatsapp)
     return p, False
 

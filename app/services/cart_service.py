@@ -34,7 +34,7 @@ class CartService:
     @staticmethod
     def assert_purchasable(ad, user):
         """A listing can be bought only if it is a live SELL ad owned by someone else."""
-        if ad is None:
+        if ad is None or getattr(ad, 'deleted_at', None) is not None:
             raise ValidationError("Piblisite pa jwenn")
         if ad.ad_type != 'sell' or ad.admin_status != 'approved' or (ad.price_gkach or 0) <= 0:
             raise ValidationError("Piblisite sa a pa disponib pou vant")
@@ -106,6 +106,10 @@ class CartService:
             ad = Ad.query.filter_by(ad_id=item.product_id).first()
             if ad is None:
                 raise ValidationError("Piblisite pa jwenn")
+            # Re-validate availability too: a listing rejected/removed after it
+            # was added to the cart must not stay adjustable as if still live.
+            from app.models.user import User
+            CartService.assert_purchasable(ad, db.session.get(User, user_id))
             CartService.check_stock(ad, quantity)
             item.quantity = quantity
 
