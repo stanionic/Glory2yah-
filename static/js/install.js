@@ -552,7 +552,8 @@
             // Set up popup close buttons
             document.addEventListener('click', function(e) {
                 if (e.target.classList.contains('pwa-popup-close') ||
-                    e.target.classList.contains('pwa-popup-overlay')) {
+                    e.target.classList.contains('pwa-popup-overlay') ||
+                    e.target.classList.contains('pwa-popup-dismiss-btn')) {
                     const popup = e.target.closest('.pwa-popup-wrapper');
                     if (popup) {
                         dismissPopup(popup.id);

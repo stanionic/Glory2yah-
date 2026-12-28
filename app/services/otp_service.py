@@ -219,14 +219,29 @@ def issue_and_send(phone, user_id=None, purpose=OtpCode.PURPOSE_REGISTER, ip_add
     delivered_via = send_code(otp, code)
     if delivered_via == 'dev_fallback':
         otp.dev_code = code
+    elif not delivered_via:
+        # No gateway accepted the message: retire this code immediately so it can
+        # never be used, and so the failed attempt does NOT start the resend
+        # cooldown (the user must be able to retry as soon as a provider is back).
+        otp.expires_at = datetime.utcnow()
+        db.session.commit()
     return otp, delivered_via
 
 
 def resend_wait(phone, purpose=OtpCode.PURPOSE_REGISTER):
-    """Seconds the user must still wait before another code, ``0`` if free."""
+    """Seconds the user must still wait before another code, ``0`` if free.
+
+    Only codes that were actually handed to a delivery channel count: a failed
+    send leaves ``delivery_provider`` NULL and must not lock the user out of
+    retrying for 45s after an outage.
+    """
     phones = phone_variants(phone)
     last = (
-        OtpCode.query.filter(OtpCode.phone.in_(phones), OtpCode.purpose == purpose)
+        OtpCode.query.filter(
+            OtpCode.phone.in_(phones),
+            OtpCode.purpose == purpose,
+            OtpCode.delivery_provider.isnot(None),
+        )
         .order_by(OtpCode.created_at.desc(), OtpCode.id.desc())
         .first()
     )

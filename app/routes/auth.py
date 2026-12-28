@@ -623,10 +623,12 @@ def login():
     # GET: expose next_value + last_identifier_value to template for hidden input + pre-fill
     next_value = _get_next()
     last_identifier = request.args.get('last_identifier', '').strip() or ''
+    open_otp = (request.args.get('otp', '') or '').strip().lower() in ('1', 'true', 'yes', 'on')
     return render_template(
         'auth/login.html',
         next_value=next_value,
         last_identifier=last_identifier,
+        open_otp=open_otp,
     )
 
 
@@ -1312,7 +1314,10 @@ def forgot_password():
             'info',
         )
 
-    return render_template('auth/forgot_password.html')
+    return render_template(
+        'auth/forgot_password.html',
+        pending_reset=bool(session.get('pending_password_reset_uid')),
+    )
 
 
 @auth_bp.route('/ads/performance')

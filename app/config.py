@@ -34,6 +34,128 @@ def _on_render():
     )
 
 
+def _secret_key_source(path):
+    """Short non-secret label describing where a file-backed key lives."""
+    return f'file:{os.path.basename(os.path.dirname(path) or ".")}/.flask_secret_key'
+
+
+def _read_secret_file(path):
+    """Return the stripped content of a secret-key file, or None if missing/empty."""
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            data = handle.read().strip()
+        return data or None
+    except OSError:
+        return None
+
+
+def _publish_secret_key(path, key):
+    """Atomically create (or repair) ``path`` with ``key`` and return the winner.
+
+    Why this is not a plain check-then-write: gunicorn boots 4 workers at once
+    (Procfile: --workers 4). Before this fix each worker could see "file missing"
+    and generate its own key, so Worker A signed the login form's session/CSRF
+    token with key A while Worker B rejected it with key B -> logins and
+    registrations failed at random right after every deploy (fresh container =
+    no key file yet). Writing a COMPLETE temp file first and then publishing it
+    via an atomic hard-link (fails if the target already exists) guarantees every
+    worker ends up reading the exact same key. If another worker won the race we
+    return the key it published.
+
+    An empty/whitespace legacy file (e.g. created by a crashed write) is repaired
+    under a short-lived lock file so concurrent workers still converge.
+    """
+    import time
+
+    directory = os.path.dirname(path) or '.'
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError:
+        pass
+
+    tmp_path = os.path.join(
+        directory,
+        '.%s.%d.%s.tmp' % (os.path.basename(path), os.getpid(), secrets.token_hex(4)),
+    )
+    try:
+        try:
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError:
+            return None
+        try:
+            os.write(fd, (key + '\n').encode('ascii'))
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+        finally:
+            os.close(fd)
+
+        try:
+            # Atomic create-if-absent: the file appears only once fully written.
+            os.link(tmp_path, path)
+            return key
+        except FileExistsError:
+            existing = _read_secret_file(path)
+            if existing:
+                return existing
+            # Empty/corrupt key file: replace it once under a lock, then re-read
+            # so all workers converge on the same bytes.
+            lock_path = path + '.lock'
+            acquired = False
+            for _ in range(60):
+                try:
+                    lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    os.close(lock_fd)
+                    acquired = True
+                    break
+                except FileExistsError:
+                    try:
+                        if time.time() - os.path.getmtime(lock_path) > 10:
+                            os.remove(lock_path)
+                            continue
+                    except OSError:
+                        pass
+                    time.sleep(0.01 + secrets.randbelow(20) / 1000.0)
+            if acquired:
+                try:
+                    existing = _read_secret_file(path)
+                    if existing:
+                        return existing
+                    os.replace(tmp_path, path)
+                    return key
+                finally:
+                    try:
+                        os.remove(lock_path)
+                    except OSError:
+                        pass
+            return _read_secret_file(path) or key
+        except OSError:
+            # Filesystem without hard-link support: fall back to O_EXCL create.
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                return _read_secret_file(path) or key
+            except OSError:
+                return None
+            try:
+                os.write(fd, (key + '\n').encode('ascii'))
+                try:
+                    os.fsync(fd)
+                except OSError:
+                    pass
+            finally:
+                os.close(fd)
+            return _read_secret_file(path) or key
+    except OSError:
+        return None
+    finally:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+
 def _load_secret_key():
     """Load or generate a persistent SECRET_KEY (never None).
     Priority: env SECRET_KEY > instance/.flask_secret_key (persistent) > cwd/.flask_secret_key.
@@ -55,24 +177,14 @@ def _load_secret_key():
         '.flask_secret_key',
     ]
     for secret_key_file in candidates:
-        if os.path.exists(secret_key_file):
-            try:
-                with open(secret_key_file, 'r') as f:
-                    data = f.read().strip()
-                    if data:
-                        return data, f'file:{os.path.basename(os.path.dirname(secret_key_file) or ".")}/.flask_secret_key'
-            except Exception:
-                pass
+        existing = _read_secret_file(secret_key_file)
+        if existing:
+            return existing, _secret_key_source(secret_key_file)
     key = secrets.token_hex(32)
-    try:
-        with open(candidates[0], 'w') as f:
-            f.write(key)
-    except Exception:
-        try:
-            with open(candidates[1], 'w') as f:
-                f.write(key)
-        except Exception:
-            pass
+    for secret_key_file in candidates:
+        final_key = _publish_secret_key(secret_key_file, key)
+        if final_key:
+            return final_key, _secret_key_source(secret_key_file)
     return key, 'generated (unstable across restarts)'
 
 def _normalize_database_url(url=None):
@@ -131,6 +243,11 @@ def _engine_options_for(url=None):
         'pool_size': 10,
         'max_overflow': 20,
         'pool_timeout': 30,
+        # Several gunicorn workers share one SQLite file (especially on a fresh
+        # container right after a deploy). Wait up to 30s for the write lock
+        # instead of raising "database is locked" during concurrent boot DDL or
+        # a login/register write.
+        'connect_args': {'timeout': 30},
     }
 
 
@@ -490,6 +607,12 @@ class TestingConfig(Config):
 
     def __init__(self):
         super().__init__()
+        # Config.__init__ resolves production defaults from the environment
+        # (Redis cache + Redis rate-limit storage). Testing must stay self-
+        # contained in memory so rate-limit/lockout state never leaks between
+        # test cases or into a locally running Redis.
+        self.CACHE_TYPE = 'simple'
+        self.RATELIMIT_STORAGE_URI = 'memory://'
 
 
 class StagingConfig(Config):

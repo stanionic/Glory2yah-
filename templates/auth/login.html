@@ -535,7 +535,8 @@
             <span>Konekte ak yon kòd WhatsApp</span>
         </button>
 
-        <div class="login-otp-panel" id="loginOtpPanel" aria-live="polite">
+        <div class="login-otp-panel" id="loginOtpPanel" aria-live="polite"
+             data-auto-open="{{ '1' if open_otp else '0' }}">
             <div class="login-otp-head">
                 <h3>Kòd 6 chif</h3>
                 <button type="button" class="login-otp-back" id="loginOtpBack">← Modpas</button>
@@ -546,6 +547,7 @@
             <div class="form-group">
                 <label for="otpIdentifier" class="form-label">WhatsApp oswa Pseudo</label>
                 <input id="otpIdentifier" type="text" class="form-input"
+                       {% if last_identifier %}value="{{ last_identifier }}"{% endif %}
                        placeholder="Antre WhatsApp ou oswa pseudo"
                        autocomplete="username">
             </div>
@@ -885,6 +887,11 @@
         }
         setBusy(false);
     });
+
+    // A forgotten-password link can send visitors straight to the code panel.
+    if (panel.dataset.autoOpen === '1') {
+        openPanel();
+    }
 })();
 </script>
 {% endblock %}
