@@ -38,17 +38,20 @@ def app():
         db.drop_all()
 
 
-def test_service_worker_is_offline_first_v4(app):
+def test_service_worker_is_offline_first_v5(app):
     c = app.test_client()
     r = c.get('/sw.js')
     assert r.status_code == 200
     js = r.get_data(as_text=True)
-    assert 'glory2yahpub-v4' in js
+    assert 'glory2yahpub-v5' in js
     assert '/static/js/g2y-offline.js' in js
+    assert '/static/js/install.js?v=5' in js
     assert 'isApiGet' in js and 'API_CACHE' in js
     assert "addEventListener('sync'" in js
     # Live Socket.IO transport must never be cached.
     assert "'/socket.io'" in js
+    # Scripts/CSS are network-first so a deploy is not hidden by a stale cache.
+    assert 'networkFirstWithCache(request, STATIC_CACHE, true)' in js
 
 
 def test_offline_layer_script_served_and_injected_on_pages(app):

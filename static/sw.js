@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════════
-// Glory2YahPub Service Worker v4.0 — OFFLINE-FIRST
+// Glory2YahPub Service Worker v5.0 — OFFLINE-FIRST
 // Progressive Web App — offline app shell + module pages + data cache
 //
 // Registered from static/js/install.js as `/sw.js` (root scope), so it can
@@ -23,7 +23,7 @@
 //   • Login/logout wipes the private page/API caches (shared-device safety).
 // ═══════════════════════════════════════════════════════════════
 
-const CACHE_VERSION = 'glory2yahpub-v4';
+const CACHE_VERSION = 'glory2yahpub-v5';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const DYNAMIC_CACHE = `${CACHE_VERSION}-dynamic`;
 const IMAGE_CACHE = `${CACHE_VERSION}-images`;
@@ -31,6 +31,9 @@ const API_CACHE = `${CACHE_VERSION}-api`;
 const OFFLINE_URL = '/pwa/offline';
 
 // ───── App shell pre-cached on install ─────
+// Versioned JS/CSS URLs must match the <script>/<link> tags in templates so a
+// new deploy is fetched immediately even by clients still controlled by an
+// older service worker (which cached the unversioned URL).
 const PRECACHE_URLS = [
   OFFLINE_URL,
   '/manifest.json',
@@ -40,6 +43,7 @@ const PRECACHE_URLS = [
   '/static/css/variables.css',
   '/static/css/components.css',
   '/static/js/install.js',
+  '/static/js/install.js?v=5',
   '/static/js/g2y-app.js',
   '/static/js/script.js',
   '/static/js/g2y-offline.js?v=4',
@@ -94,7 +98,7 @@ self.addEventListener('install', event => {
         cache.add(new Request(u, { cache: 'reload' })).catch(err =>
           console.warn('[SW] pre-cache skipped:', u, err && err.message))
       )))
-      .then(() => console.log('[SW] pre-cached app shell v4'))
+      .then(() => console.log('[SW] pre-cached app shell v5'))
   );
 });
 
@@ -143,10 +147,17 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Static assets: stale-while-revalidate (instant paint, refreshed in background)
+  // Static assets: images are cache-first-ish (stale-while-revalidate).
+  // Scripts/CSS are network-first so a deploy takes effect on the very next
+  // page load instead of serving a stale cached handler; the cached copy is
+  // still used offline, so the app keeps working without internet.
   if (url.pathname.startsWith('/static/')) {
     const isImage = url.pathname.startsWith('/static/images/') || url.pathname.startsWith('/static/uploads/');
-    event.respondWith(staleWhileRevalidate(request, isImage ? IMAGE_CACHE : STATIC_CACHE));
+    if (isImage) {
+      event.respondWith(staleWhileRevalidate(request, IMAGE_CACHE));
+    } else {
+      event.respondWith(networkFirstWithCache(request, STATIC_CACHE, true));
+    }
     return;
   }
 
