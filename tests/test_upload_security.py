@@ -98,7 +98,9 @@ def test_uploaded_files_are_served_with_hardening_headers(app):
     os.makedirs(up, exist_ok=True)
     name = f'zz_test_{uuid.uuid4().hex[:8]}.svg'
     path = os.path.join(up, name)
-    open(path, 'wb').write(SVG_XSS)
+    with open(path, 'wb') as fh:
+        fh.write(SVG_XSS)
+    r = None
     try:
         r = app.test_client().get(f'/static/uploads/{name}')
         assert r.status_code == 200
@@ -107,6 +109,9 @@ def test_uploaded_files_are_served_with_hardening_headers(app):
         assert 'sandbox' in csp and "default-src 'none'" in csp, csp
         assert 'attachment' in r.headers.get('Content-Disposition', '')
     finally:
+        # On Windows the served file stays locked until the response is closed.
+        if r is not None:
+            r.close()
         os.remove(path)
 
 
