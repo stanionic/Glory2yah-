@@ -75,3 +75,14 @@ instance/.boot_journal.jsonl
 # Local persistence test artifacts (not for repo)
 _test_config_persistence.py
 _persist_test_out.txt
+
+# Native Kivy client build/test artefacts (never commit builds or device data)
+.buildozer/
+native_app/bin/
+native_app/.pytest_cache/
+native_app/tests/__pycache__/
+native_app/g2y_native/__pycache__/
+native_app/*.apk
+native_app/*.aab
+native_app/*.sqlite3
+native_app/*.sqlite3-*
